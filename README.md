@@ -9,6 +9,7 @@ maakt automatisch een lichte MP4-versie voor de browser.
 - [Installatie, beveiliging en updates](INSTALLATIE.md)
 - [Alle omgevingsvariabelen en voorrang](#instellingen)
 - [Docker Compose voor CPU](docker-compose.yml) · [Docker Compose voor Intel Quick Sync](docker-compose.qsv.yml)
+- [Alternatief met hostnetwerk](docker-compose.host.yml)
 - [Versies en vastgezette Compose-bestanden](https://github.com/Kabelkrant/recorder/releases)
 - [Container op GHCR](https://github.com/Kabelkrant/recorder/pkgs/container/recorder)
 
@@ -24,15 +25,19 @@ maakt automatisch een lichte MP4-versie voor de browser.
 
 ## Docker Compose
 
+> **Versie:** bridge en `FTP_ACTIVE_IP` zitten op `main`, na bèta 2.
+> Gebruik bij een bestaand image het Compose-bestand uit dezelfde release.
+> Wil je bridge nu testen? [Bouw dan vanuit de broncode](INSTALLATIE.md#zelf-bouwen-vanaf-main).
+
 Recorder biedt HTTP op het lokale netwerk. Een reverse proxy is optioneel.
 Gebruik een vertrouwd netwerk: HTTP en de FTP-verbinding zijn onversleuteld.
 Stel de dienst niet rechtstreeks bloot aan internet.
 
 1. Maak als gewone gebruiker een projectmap met de submappen `data` en
    `config`. Houd `config` privé.
-2. Sla **één** van de twee voorbeelden op als `docker-compose.yml` in de
-   projectmap. Pas `HUMAX_HOST` en `WEB_BIND` aan. Het eerste is het adres
-   van de tuner, het tweede dat van de Docker-server.
+2. Sla **één** van de twee bridgevoorbeelden op als `docker-compose.yml`
+   in de projectmap. Pas `HUMAX_HOST` en `FTP_ACTIVE_IP` aan. Het eerste is
+   het adres van de tuner, het tweede het LAN-adres van de Docker-server.
 3. Begin met de CPU-versie als je geen Intel-gpu wilt gebruiken. FFmpeg
    maakt de proxy’s dan met de software-encoder `libx264`.
 
@@ -43,13 +48,14 @@ services:
   recorder:
     image: ghcr.io/kabelkrant/recorder:beta
     restart: unless-stopped
-    network_mode: host
+    ports:
+      - "8045:8045"
+      - "51000-51003:51000-51003"
     init: true
     stop_grace_period: 30s
     environment:
       HUMAX_HOST: "192.168.1.50"  # IP van de Humax
-      WEB_BIND: "192.168.1.20"    # LAN-IP van de Docker-server
-      WEB_PORT: "8045"
+      FTP_ACTIVE_IP: "192.168.1.20"  # LAN-IP van de Docker-server
       TZ: "Europe/Amsterdam"
     volumes:
       - ./data:/data
@@ -68,7 +74,12 @@ services:
         max-file: "3"
 ```
 
-Start vanuit de projectmap:
+De korte `ports:`-notatie publiceert op alle hostinterfaces. Gebruik dit
+alleen op een interne server. Om de poorten aan één LAN-adres te koppelen,
+gebruik bijvoorbeeld `"192.168.1.20:8045:8045"` en
+`"192.168.1.20:51000-51003:51000-51003"`.
+
+Start vanuit de projectmap met het bijbehorende release-image:
 
 ```sh
 docker compose pull
@@ -83,6 +94,18 @@ Zet de Humax aan en kies **Nu synchroniseren**.
 **Synology:** gebruik hetzelfde bestand via **Container Manager → Project →
 Maken**. De [installatiehandleiding](INSTALLATIE.md) beschrijft de mappen,
 de eerste aanmelding en het bijwerken.
+
+### Poortkeuze en actieve FTP
+
+- **Webinterface:** kies de externe poort links van `:`. Met `"8080:8045"`
+  open je Recorder op `http://192.168.1.20:8080`. De interne poort blijft 8045.
+- **FTP:** de Humax maakt voor elke lijst en download een verbinding terug
+  naar `FTP_ACTIVE_IP`. De container luistert op zijn eigen netwerkinterface
+  en geeft via `PORT` het LAN-adres van de host door. Laat TCP 51000–51003 aan
+  beide kanten gelijk. De controleverbinding naar poort 21 is uitgaand.
+- **Hostnetwerk:** gebruik [docker-compose.host.yml](docker-compose.host.yml)
+  als alternatief. Laat `FTP_ACTIVE_IP` leeg, stel `WEB_BIND` en `WEB_PORT`
+  in en laat `ports:` weg. Recorder kiest zelf het adres voor de FTP-terugverbinding.
 
 ## Intel Quick Sync
 
@@ -99,13 +122,14 @@ services:
   recorder:
     image: ghcr.io/kabelkrant/recorder:beta
     restart: unless-stopped
-    network_mode: host
+    ports:
+      - "8045:8045"
+      - "51000-51003:51000-51003"
     init: true
     stop_grace_period: 30s
     environment:
       HUMAX_HOST: "192.168.1.50"  # IP van de Humax
-      WEB_BIND: "192.168.1.20"    # LAN-IP van de Docker-server
-      WEB_PORT: "8045"
+      FTP_ACTIVE_IP: "192.168.1.20"  # LAN-IP van de Docker-server
       TZ: "Europe/Amsterdam"
     volumes:
       - ./data:/data
@@ -153,6 +177,7 @@ of de standaard. Een gewone herstart leest geen gewijzigd Compose-bestand.
 |---|---|---|
 | `HUMAX_HOST` | Niet ingesteld | Privé-IPv4-adres van de tuner. Synchronisatie wacht tot adres en pincode zijn ingevuld. |
 | `HUMAX_PORT` | `21` | FTP-controlepoort, 1–65535. |
+| `FTP_ACTIVE_IP` | Leeg | Bridge: LAN-IPv4-adres van de Docker-server dat de Humax kan bereiken. Hostnetwerk: leeg voor automatische adreskeuze. |
 | `HUMAX_PIN` / `HUMAX_PIN_FILE` | Niet ingesteld | Vier cijfers of het pad naar een bestand met de pincode. |
 | `TZ` | `Europe/Amsterdam` | IANA-tijdzone voor planning en logboek, bijvoorbeeld `Europe/Brussels`. |
 | `SYNC_WINDOWS` | `01:00-02:00` | Maximaal 24 niet-overlappende tijdvakken binnen één dag, gescheiden door komma’s. `off` schakelt de planning uit. |
@@ -160,11 +185,11 @@ of de standaard. Een gewone herstart leest geen gewijzigd Compose-bestand.
 | `AUTO_DELETE` | `false` | `true` of `false`. Verwijder lokale, onvergrendelde opnames nadat de bron lang genoeg ontbreekt en twee controles dat bevestigen. |
 | `RETENTION_DAYS` | `7` | Bewaartermijn na de eerste bevestigde afwezigheid, 1–3650 dagen van 24 uur. |
 | `QUICK_SYNC` | `false` | `true` probeert Intel Quick Sync met terugval op de CPU; `false` gebruikt de CPU. Vereist voor hardware-encoding ook de apparaatkoppeling hierboven. |
-| `WEB_BIND` | `127.0.0.1` | Eigen LAN-adres van de server (RFC 1918) of localhost. Gebruik voor externe LAN-toegang eerst het serveradres in Compose. |
-| `WEB_PORT` | `8045` | HTTP-poort, 1024–65535. |
+| `WEB_BIND` | `auto` | Met `FTP_ACTIVE_IP` luistert Recorder op alle IPv4-interfaces in de container; zonder terugbeladres op localhost. In hostmodus kies je expliciet een eigen LAN-adres. |
+| `WEB_PORT` | `8045` | Interne HTTP-poort, 1024–65535 behalve 51000–51003. Bij bridge wijzig je de externe poort via `ports:`. |
 | `WEB_ACCESS_CODE` / `WEB_ACCESS_CODE_FILE` | Automatisch gegenereerd | Toegangscode van 24–128 afdrukbare ASCII-tekens zonder spaties, of een bestandspad in de container. |
 
-De twee volledige Compose-voorbeelden hierboven zetten vier velden vast.
+De twee volledige Compose-voorbeelden hierboven zetten drie velden vast.
 Wil je bijvoorbeeld het tijdschema, de bewaartermijn en de encoder ook
 centraal beheren? Voeg dit toe onder het bestaande `environment:`:
 
@@ -221,8 +246,8 @@ back-up van de opnames en de instellingen.
 De FTP-implementatie is getest met de iHDR-5200C. De tuner moet aanstaan
 en het IP-adres van de NAS kunnen bereiken. De software ondersteunt geen
 ontsleuteling. Gebruik alleen opnames die je mag kopiëren. Andere modellen
-en andere FTP-lijstformaten zijn niet getest. De container gebruikt
-Linux-hostnetwerk voor actieve FTP. Op arm64 gebruik je de CPU.
+en andere FTP-lijstformaten zijn niet getest. De container ondersteunt
+Docker bridge en het Linux-hostnetwerk. Op arm64 gebruik je de CPU.
 
 ## Ontwikkeling
 

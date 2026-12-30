@@ -29,13 +29,16 @@ jobs:
         run: |
           docker compose config --quiet
           docker compose -f docker-compose.qsv.yml config --quiet
+          docker compose -f docker-compose.host.yml config --quiet
           docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" -t recorder:test .
       - name: Test FTP, retention, web interface and FFmpeg
         run: |
           docker run --rm --network none -v "$GITHUB_WORKSPACE:/tests:ro" -w /tests \
             recorder:test python -m unittest -bv
-      - name: Smoke test the installed application
-        run: bash ci/smoke.sh
+      - name: Test Docker port mappings, active FTP and host mode
+        run: |
+          bash ci/smoke.sh bridge
+          bash ci/smoke.sh host
       - name: Save tested release image
         if: startsWith(github.ref, 'refs/tags/v')
         run: docker save recorder:test | gzip -1 > "recorder-${{ matrix.arch }}.tar.gz"
@@ -91,8 +94,9 @@ jobs:
             "$image:$VERSION-amd64" "$image:$VERSION-arm64"
           sed "s|$image:beta|$image:$VERSION|" docker-compose.yml > docker-compose.pinned.yml
           sed "s|$image:beta|$image:$VERSION|" docker-compose.qsv.yml > docker-compose.qsv.pinned.yml
-          sed -i "s|$image:beta|$image:$channel|" docker-compose.yml docker-compose.qsv.yml
+          sed "s|$image:beta|$image:$VERSION|" docker-compose.host.yml > docker-compose.host.pinned.yml
+          sed -i "s|$image:beta|$image:$channel|" docker-compose.yml docker-compose.qsv.yml docker-compose.host.yml
           gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
             --title "Recorder $VERSION" --generate-notes \
-            --notes "Linux amd64 en arm64 · $image:$VERSION · kanaal $channel. Lees INSTALLATIE.md voor de lokale HTTP-login. Kies één Compose-bestand: standaard CPU of qsv voor Intel. Met pinned zet je de versie vast." \
+            --notes "Linux amd64 en arm64 · $image:$VERSION · kanaal $channel. Zie INSTALLATIE.md. Kies één Compose-bestand: bridge met CPU of Intel (qsv), of hostnetwerk (host). Met pinned zet je de versie vast." \
             docker-compose*.yml INSTALLATIE.md

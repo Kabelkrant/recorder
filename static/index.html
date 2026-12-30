@@ -65,6 +65,8 @@
           <p>HumaxFTP · actieve FTP</p>
           <label>IP-adres Humax <small data-source="host"></small><input id="host" placeholder="IPv4-adres" inputmode="decimal"></label>
           <label>FTP-poort <small data-source="ftpPort"></small><input id="ftpPort" type="number" min="1" max="65535" required></label>
+          <label>Terugbeladres voor actieve FTP <small data-source="activeIp"></small><input id="activeIp" placeholder="Automatisch (hostnetwerk)" inputmode="decimal"></label>
+          <p>Bridge: gebruik het LAN-adres van de Docker-server en koppel TCP 51000–51003. Hostnetwerk: laat dit leeg. Deze keuze beïnvloedt ook het automatische luisteradres.</p>
           <label>FTP-pincode <small data-source="pin"></small><input id="pin" type="password" maxlength="4" pattern="[0-9]{4}" inputmode="numeric" autocomplete="off"></label>
         </article>
         <article>
@@ -115,9 +117,9 @@
       <form id="listener">
         <article>
           <h2>Lokale HTTP-toegang</h2>
-          <p>Een nieuw adres of poortnummer wordt actief na een herstart van de container.</p>
-          <label>IP-adres server <small data-source="bind"></small><input id="bind" inputmode="decimal" required></label>
-          <label>HTTP-poort <small data-source="port"></small><input id="port" type="number" min="1024" max="65535" required></label>
+          <p>Bridge: laat dit op auto en 8045 staan. Kies de externe poort links van de dubbele punt in Compose. Hostnetwerk: kies een specifiek LAN-adres. Wijzigingen gelden na herstart.</p>
+          <label>Luisteradres (auto of IPv4) <small data-source="bind"></small><input id="bind" required></label>
+          <label>Interne HTTP-poort <small data-source="port"></small><input id="port" type="number" min="1024" max="65535" required></label>
           <button class="accent">Webserver opslaan</button>
         </article>
       </form>

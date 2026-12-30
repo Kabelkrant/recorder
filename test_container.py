@@ -205,7 +205,7 @@ class ContainerTests(unittest.TestCase):
 
     def test_environment_locks(self):
         variables = {
-            "HUMAX_HOST":"192.168.1.22", "HUMAX_PORT":"2121",
+            "HUMAX_HOST":"192.168.1.22", "HUMAX_PORT":"2121", "FTP_ACTIVE_IP":"192.168.1.20",
             "HUMAX_PIN":str(secrets.randbelow(10000)).zfill(4),
             "WEB_BIND":"127.0.0.1", "WEB_PORT":"8050", "WEB_ACCESS_CODE":secrets.token_urlsafe(),
             "TZ":"Europe/Brussels", "QUICK_SYNC":"true", "AUTO_DELETE":"false",
@@ -258,6 +258,7 @@ class ContainerTests(unittest.TestCase):
 
     def test_invalid_environment(self):
         for name, value in [("HUMAX_HOST","example.org"), ("HUMAX_PORT","0"), ("TZ","bad/zone"),
+                            ("FTP_ACTIVE_IP","127.0.0.1"), ("FTP_ACTIVE_IP","0.0.0.0"),
                             ("WEB_BIND","0.0.0.0"), ("WEB_PORT","80"), ("HUMAX_PIN",""),
                             ("MANUAL_SYNC_MINUTES","1"), ("RETENTION_DAYS","-2"),
                             ("QUICK_SYNC","yes"), ("AUTO_DELETE","1"),
@@ -267,6 +268,7 @@ class ContainerTests(unittest.TestCase):
 
     def test_manual_duration_and_ftp(self):
         target = {"host":"192.168.1.30", "ftpPort":2121, "minutes":90,
+                  "activeIp":"192.168.1.20",
                   "pin":str(secrets.randbelow(10000)).zfill(4)}
         self.assertEqual(self.post("options",target).status_code,204)
         now = server.time.time()
@@ -277,6 +279,7 @@ class ContainerTests(unittest.TestCase):
             client.return_value.pwd.return_value=humax.ROOT
             with humax.connect(lib.endpoint()):
                 client.return_value.connect.assert_called_once_with(target["host"],2121)
+                self.assertEqual(client.return_value.active_ip, target["activeIp"])
                 self.assertTrue(client.return_value.login.call_args.args[1] == target["pin"])
         self.assertNotIn("pin",lib.get("options"))
         self.assertEqual((lib.CONFIG/"ftp.json").stat().st_mode & 0o777,0o600)
@@ -293,6 +296,7 @@ class ContainerTests(unittest.TestCase):
     def test_web_address_and_port(self):
         with patch.dict(server.app.config, LISTENER=("127.0.0.1",8045)):
             self.assertEqual(self.post("options",{"bind":"0.0.0.0"}).status_code,400)
+            self.assertEqual(self.post("options",{"port":51000}).status_code,400)
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1",0))
                 port=sock.getsockname()[1]

@@ -3,12 +3,21 @@ set -euo pipefail
 
 root=$(mktemp -d)
 mkdir "$root/config" "$root/data"
-container=$(docker run -d --network host --init --read-only --tmpfs /tmp \
+mode=${1:-bridge}
+if [[ "$mode" == bridge ]]; then
+    gateway=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
+    network=(-p 127.0.0.1:18045:8045 -p "$gateway:51000-51003:51000-51003"
+             -e "HUMAX_HOST=$gateway" -e "FTP_ACTIVE_IP=$gateway")
+    url=http://127.0.0.1:18045
+else
+    network=(--network host -e HUMAX_HOST=192.168.1.50 -e WEB_BIND=127.0.0.1)
+    url=http://127.0.0.1:8045
+fi
+container=$(docker run -d "${network[@]}" --init --read-only --tmpfs /tmp \
     --cap-drop ALL --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges:true \
     -v "$root/config:/config" -v "$root/data:/data" \
-    -e HUMAX_HOST=192.168.1.50 -e WEB_BIND=127.0.0.1 recorder:test)
+    recorder:test)
 trap 'docker logs "$container"; docker rm -f "$container" >/dev/null' EXIT
-url=http://127.0.0.1:8045
 curl -fsS --retry 6 --retry-connrefused --retry-max-time 30 "$url/" | grep -q 'Inloggen'
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api")" == 401 ]]
 [[ "$(stat -c '%a' "$root/config/toegangscode.txt")" == 600 ]]
@@ -23,3 +32,6 @@ assert client.open(http.Request(url + "/api/login", body, headers)).status == 20
 assert json.load(client.open(url + "/api"))["options"]["encoder"] == "cpu"
 PY
 [[ "$(stat -c '%u' "$root/config/humax.sqlite")" == "$(id -u)" ]]
+if [[ "$mode" == bridge ]]; then
+    python3 test_ftp.py "$gateway" "$container"
+fi

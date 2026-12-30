@@ -138,7 +138,7 @@ function logs() {
   $("events").replaceChildren(...(rows.length ? rows : [node("div","Geen meldingen")]));
 }
 
-const generalFields=["host","ftpPort","timezone","minutes","days"];
+const generalFields=["host","ftpPort","activeIp","timezone","minutes","days"];
 function showSources() {
   const targets={windows:"schedule", encoder:"quickSync"};
   document.querySelectorAll("[data-source]").forEach(label=>{
@@ -153,7 +153,7 @@ function showSources() {
   $("listener").querySelector("button").disabled=!!(state.locked.bind && state.locked.port);
   $("options").querySelector(".accent").disabled=[...generalFields,"pin","cleanup","windows"].every(k=>state.locked[k]);
   $("restart").hidden=!state.restart;
-  $("restart").textContent=`Na herstart bereikbaar op http://${state.options.bind}:${state.options.port}`;
+  $("restart").textContent="Herstart de container om het nieuwe luisteradres of de interne poort toe te passen. Controleer ook de poortkoppelingen in Compose.";
 }
 
 async function saveChanges(values) {
@@ -232,7 +232,7 @@ $("options").onsubmit=async e=>{
   if (cleanup && (!state.options.cleanup || days<state.options.days)
     && !confirm(`Opnames die minstens ${days} dag(en) ontbreken kunnen bij de volgende controle definitief worden gewist. Doorgaan?`)) return;
   const windows=Array.from(document.querySelectorAll(".slot"),line=>Array.from(line.querySelectorAll("input"),i=>i.value));
-  const edits={windows,cleanup,days,host:$("host").value.trim(),ftpPort:Number($("ftpPort").value),
+  const edits={windows,cleanup,days,host:$("host").value.trim(),activeIp:$("activeIp").value.trim(),ftpPort:Number($("ftpPort").value),
     minutes:Number($("minutes").value),timezone:$("timezone").value.trim()};
   if ($("pin").value) edits.pin=$("pin").value;
   if (await saveChanges(edits)) {

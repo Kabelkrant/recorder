@@ -76,7 +76,8 @@ def options(stored=None):
 
 def endpoint(opts=None):
     opts = opts or options()
-    return humax.Endpoint(CONFIG / "ftp.json", opts["host"], opts["ftpPort"], pref.OVERRIDES.get("pin"))
+    return humax.Endpoint(CONFIG / "ftp.json", opts["host"], opts["ftpPort"],
+                          pref.OVERRIDES.get("pin"), opts["activeIp"])
 
 
 def configured(opts=None):

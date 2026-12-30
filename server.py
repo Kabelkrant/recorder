@@ -108,10 +108,10 @@ def overview():
     if pin_set:
         local.add("pin")
     sources = {k: pref.LOCKS.get(k, "Lokaal" if k in local else "Standaard") for k in pref.NAMES}
-    running = app.config.get("LISTENER", (opts["bind"], opts["port"]))
+    running = app.config.get("LISTENER", pref.listener(opts))
     return jsonify(items=items, activity=activity, configured=lib.configured(opts),
                    options=opts, sources=sources, locked=pref.LOCKS, pin_set=pin_set,
-                   restart=running != (opts["bind"], opts["port"]),
+                   restart=running != pref.listener(opts),
                    report=lib.get("diagnose"), qsv=media.qsv_available(),
                    video_test=lib.get("video_test"), free=shutil.disk_usage(lib.DATA).free)
 
@@ -157,7 +157,7 @@ def save_private(name, content):
 
 @app.post("/api/options")
 def settings():
-    body = changes({"host", "ftpPort", "pin", "minutes", "timezone", "windows", "days", "cleanup",
+    body = changes({"host", "ftpPort", "pin", "activeIp", "minutes", "timezone", "windows", "days", "cleanup",
                     "bind", "port"})
     if not busy.acquire(False):
         return "Wacht tot de huidige taak klaar is.", 409
@@ -166,8 +166,12 @@ def settings():
         stored.pop("encoder", None)
         pin = body.pop("pin", None)
         opts = lib.options(stored | body)
-        address = (opts["bind"], opts["port"])
-        if {"bind", "port"} & body.keys() and address != app.config.get("LISTENER"):
+        address = pref.listener(opts)
+        running = app.config.get("LISTENER")
+        if address[1] in humax.DATA_PORTS:
+            return "Poorten 51000–51003 zijn gereserveerd voor actieve FTP.", 400
+        if ({"bind", "port", "activeIp"} & body.keys() and address != running
+                and not (running and address[1] == running[1] and "0.0.0.0" in (address[0], running[0]))):
             try:
                 with socket.socket() as sock:
                     sock.bind(address)
@@ -325,10 +329,12 @@ if __name__ == "__main__":
         if key != "host" or value:
             pref.validate(key, value)
     pref.apply_timezone(config["timezone"])
-    app.config["LISTENER"] = (config["bind"], config["port"])
+    if config["port"] in humax.DATA_PORTS:
+        sys.exit("WEB_PORT 51000–51003 is gereserveerd voor actieve FTP.")
+    bind, port = app.config["LISTENER"] = pref.listener(config)
     app.config["SESSION_COOKIE_NAME"] = f"recorder_{config['port']}"
     lib.index()
     lib.log("Humax gestart.", "Systeem")
     for video in (False, True):
         threading.Thread(target=loop, args=(video,), daemon=True).start()
-    serve(app, host=config["bind"], port=config["port"], threads=8, max_request_body_size=8192)
+    serve(app, host=bind, port=port, threads=8, max_request_body_size=8192)

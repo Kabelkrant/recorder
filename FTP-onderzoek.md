@@ -14,6 +14,13 @@ een aantal eigenschappen die van belang zijn voor betrouwbare overdrachten.
 | Hervatten | `REST` wordt geweigerd: een bestand moet in één tijdvak passen |
 | Bestanden | `.ts` met eventuele `.hmt`, `.nts` en `.thm` |
 
+Bij actieve FTP gebruikt Recorder afwisselend TCP 51000–51003. Er is één
+overdracht tegelijk. Een bezette poort wordt overgeslagen. In hostmodus
+gebruikt `PORT` het lokale adres van de controleverbinding; bij Docker
+bridge geeft `FTP_ACTIVE_IP` het bereikbare serveradres aan. De client
+luistert in de container. De bron van de terugverbinding moet gelijk
+zijn aan het adres van de FTP-server op de controleverbinding.
+
 Een opname die nog loopt is al leesbaar. Tijdens een test leverde `RETR`
 meer bytes dan de vooraf opgevraagde bestandsgrootte en meldde de server
 toch succescode 226. Daarom vergelijkt Recorder twee inventarisaties met

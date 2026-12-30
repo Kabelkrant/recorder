@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import fcntl
 import ftplib
 from ipaddress import IPv4Address
+from itertools import cycle
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,8 @@ ROOT = "/media/My Video"
 CONFIG = Path.home() / ".config" / "humax-sync" / "ftp.json"
 DAYS = "Maandag Dinsdag Woensdag Donderdag Vrijdag Zaterdag Zondag".split()
 EXTENSIONS = {".ts", ".nts", ".hmt", ".thm"}
+DATA_PORTS = range(51000, 51004)
+_ports = cycle(DATA_PORTS)
 
 
 @dataclass(frozen=True)
@@ -30,23 +33,28 @@ class Endpoint:
     host: str
     port: int = 21
     pin: str | None = field(default=None, repr=False)
+    active_ip: str = ""
 
 
 class ActiveFTP(ftplib.FTP):
+    active_ip = ""
+
     def ntransfercmd(self, cmd, rest=None):
-        # Beperk het bereik voor de retourverbinding en controleer de afzender.
+        # Bind lokaal. Bij bridge-NAT moet PORT het LAN-adres van de host bevatten.
         with socket.socket() as listener:
             ip = self.sock.getsockname()[0]
-            for port in range(51000, 51032):
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            for attempt in range(len(DATA_PORTS)):
+                port = next(_ports)
                 try:
                     listener.bind((ip, port))
                     break
                 except OSError:
-                    if port == 51031:
+                    if attempt == len(DATA_PORTS) - 1:
                         raise
             listener.listen(1)
             listener.settimeout(self.timeout)
-            self.sendport(ip, port)
+            self.sendport(self.active_ip or ip, port)
             response = self.sendcmd(cmd)
             if not response.startswith(("150", "125")):
                 raise ftplib.error_reply(response)
@@ -70,6 +78,7 @@ def connect(config):
     else:
         user, password = "HumaxFTP", endpoint.pin
     ftp = ActiveFTP(timeout=20)
+    ftp.active_ip = endpoint.active_ip
     ftp.encoding = "utf-8"
     ftp.set_pasv(False)
     try:
