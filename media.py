@@ -82,7 +82,7 @@ def process_next():
         try:
             lib.finish(row)
         except (OSError, KeyError, ValueError):
-            lib.index()
+            lib.discard_stale(row)
         lib.log(f"Conversie mislukt: {row['title']} ({type(exc).__name__})", "Video")
     return True
 

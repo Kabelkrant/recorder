@@ -317,6 +317,61 @@ class ContainerTests(unittest.TestCase):
             self.assertEqual(response.data, b"234")
             self.assertIn("attachment", response.headers["Content-Disposition"])
 
+    def test_idle_without_disk_access(self):
+        # Laat de videowachtrij leeglopen en simuleer een geconfigureerde tuner.
+        lib.finish(lib.claim())
+        lib.put("options", {"host":"192.168.1.50", "windows":[]})
+        (lib.CONFIG / "ftp.json").touch()
+        lib.init()
+        lib.log("In rust", "Systeem")
+        with patch.object(lib, "index") as scan, patch.object(sc, "locked") as lock, \
+             patch.object(lib, "load") as load, patch.object(shutil, "disk_usage") as usage, \
+             patch.object(Path, "is_file") as check:
+            for video in (False, True):
+                with patch.object(server.time, "sleep", side_effect=[None]*8+[StopIteration]), \
+                     patch.object(server.time, "monotonic", side_effect=range(0, 1000, 10)):
+                    with self.assertRaises(StopIteration):
+                        server.loop(video)
+            for _ in range(3):
+                data = self.get().json
+                self.assertTrue(data["configured"])
+                self.assertGreater(data["free"], 0)
+                self.assertEqual(self.get("/api/events").json[0]["message"], "In rust")
+            for call in (scan, lock, load, usage, check):
+                call.assert_not_called()
+
+    def test_scan_after_sync(self):
+        for kind, code in (("Geplande synchronisatie", 0), ("Handmatige synchronisatie", 1)):
+            with self.subTest(kind=kind), patch.object(subprocess, "Popen") as process, \
+                 patch.object(lib, "index", wraps=lib.index) as scan:
+                proc = process.return_value.__enter__.return_value
+                proc.stdout = []
+                proc.returncode = code
+                self.assertTrue(server.busy.acquire(False))
+                server.execute(kind, server.time.time()+60)
+                scan.assert_called_once_with()
+                self.assertFalse(server.busy.locked())
+
+    def test_manual_refresh_local_only(self):
+        (lib.DATA / "Nieuw.ts").write_bytes(b"test")
+        self.assertEqual(len(self.get().json["items"]), 1)
+        with patch.object(humax, "connect") as ftp, patch.object(subprocess, "Popen") as worker:
+            self.assertTrue(server.busy.acquire(False))
+            server.execute("Bibliotheek scannen", None)
+            ftp.assert_not_called()
+            worker.assert_not_called()
+        self.assertEqual(len(self.get().json["items"]), 2)
+
+    def test_removed_during_conversion_does_not_scan(self):
+        def removed(_):
+            self.movie.unlink()
+            raise FileNotFoundError()
+        with patch.object(media, "convert", side_effect=removed), patch.object(lib, "index") as scan:
+            self.assertTrue(media.process_next())
+            self.assertFalse(media.process_next())
+            scan.assert_not_called()
+        self.assertFalse(lib.overview())
+
     def test_schedule(self):
         (lib.CONFIG / "ftp.json").touch()
         windows = [["01:00","02:00"],["14:30","15:00"]]

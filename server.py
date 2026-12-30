@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import secrets
-import shutil
 import socket
 import subprocess
 import sys
@@ -101,7 +100,7 @@ def overview():
     items = lib.overview()
     stored = lib.local_options()
     opts = lib.options(stored)
-    pin_set = "pin" in pref.LOCKS or (lib.CONFIG / "ftp.json").is_file()
+    pin_set = lib.pin_set()
     local = set(stored) | {"access"}
     if pin_set:
         local.add("pin")
@@ -111,7 +110,7 @@ def overview():
                    options=opts, sources=sources, locked=pref.LOCKS, pin_set=pin_set,
                    restart=running != pref.listener(opts),
                    report=lib.get("diagnose"), qsv=media.qsv_available(),
-                   video_test=lib.get("video_test"), free=shutil.disk_usage(lib.DATA).free)
+                   video_test=lib.get("video_test"), free=lib.free_bytes)
 
 
 @app.get("/api/events")
@@ -176,6 +175,7 @@ def settings():
                 return "Dit webadres of deze poort is op de server niet beschikbaar.", 400
         if pin:
             save_private("ftp.json", json.dumps(["HumaxFTP", pin]))
+        lib.refresh_pin()
         lib.put("options", stored | body)
         if "timezone" in body:
             pref.apply_timezone(opts["timezone"])
@@ -301,7 +301,6 @@ def schedule(now):
 
 
 def loop(video=False):
-    next_scan = time.monotonic() + 60
     while True:
         try:
             if video:
@@ -309,12 +308,6 @@ def loop(video=False):
                     continue
             else:
                 schedule(datetime.now())
-                if time.monotonic() >= next_scan and busy.acquire(False):
-                    try:
-                        lib.index()
-                    finally:
-                        next_scan = time.monotonic() + 60
-                        busy.release()
         except Exception as exc:
             print("Achtergrondtaak:", type(exc).__name__, flush=True)
         time.sleep(10)

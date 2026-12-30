@@ -33,7 +33,7 @@ if __name__ == "__main__":
             page.fill("#code", (lib.CONFIG / "toegangscode.txt").read_text().strip())
             page.click("form button")
             with page.expect_response("**/api/start/scan") as scan:
-                page.click("#scan")
+                page.get_by_role("button", name="Vernieuw", exact=True).click()
             assert scan.value.status == 202
             page.click(".lock")
             page.wait_for_selector(".locked")

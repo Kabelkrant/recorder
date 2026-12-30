@@ -188,6 +188,7 @@ async function refresh() {
     $("activity").textContent=state.activity ? state.activity+"…" : !state.configured ? "FTP nog instellen" :
       opts.windows.length ? "Dagelijks · "+opts.windows.map(w=>w.join("–")).join(", ") : "Planning uit";
     $("disk").textContent=size(state.free)+" vrij";
+    $("disk").title="Gemeten bij de laatste bibliotheekscan of videoconversie";
     $("report").textContent=state.report ? JSON.stringify(state.report,null,2) : "";
     $("copy").hidden=!state.report;
     const fingerprint=JSON.stringify([state.items,state.configured]);
@@ -202,7 +203,11 @@ $("category").oninput=$("logsearch").oninput=logs;
 $("setup").onclick=()=>openTab("settings");
 $("add").onclick=()=>slot();
 $("sync").onclick=()=>post("start/sync");
-$("scan").onclick=async()=>{ if (await post("start/scan")) toast("Lokale bibliotheekscan gestart"); };
+$("scan").onclick=async()=>{
+  $("scan").disabled=true;
+  if (await post("start/scan")) toast("Lokale bibliotheekscan gestart");
+  $("scan").disabled=!!state?.activity;
+};
 $("diagnose").onclick=()=>post("start/diagnose");
 $("logout").onclick=()=>post("logout");
 $("videoTest").onclick=()=>post("start/video");

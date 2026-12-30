@@ -3,6 +3,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import shutil
 import time
 
 import humax
@@ -14,12 +15,21 @@ CONFIG = Path(os.environ.get("CONFIG_DIR", "/config"))
 DEFAULTS = pref.DEFAULTS
 _items = {}
 _converting = None
+_settings = None
+_events = None
+_local_pin = False
+free_bytes = None
 
 
 def init():
+    global _settings, _events
     if not (CONFIG / "settings.json").exists():
         from legacy import import_previous
         import_previous(CONFIG, DATA)
+    # Planner en webinterface lezen in rust alleen uit het geheugen.
+    _settings = load("settings.json", {})
+    _events = load("events.json", [])
+    refresh_pin()
 
 
 def load(name, default):
@@ -29,31 +39,42 @@ def load(name, default):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def settings():
+    # De afzonderlijke sync-worker start zonder init() en leest zelf de instellingen.
+    return _settings if _settings is not None else load("settings.json", {})
+
+
 def get(key, default=None):
-    return load("settings.json", {}).get(key, default)
+    return settings().get(key, default)
 
 
 def put(key, value):
+    global _settings
     with sc.locked(CONFIG):
         state = load("settings.json", {})
         state[key] = value
         sc.save(CONFIG / "settings.json", state)
+        _settings = state
 
 
 def events():
-    return load("events.json", [])
+    return _events if _events is not None else load("events.json", [])
 
 
 def log(message, kind="Sync"):
+    global _events
     with sc.locked(CONFIG):
-        rows = events()
+        # Ook de sync-worker kan intussen een melding hebben toegevoegd.
+        rows = load("events.json", [])
         entry = {"at": datetime.now().isoformat(" ", "seconds"), "kind": kind, "message": message[:1000]}
-        sc.save(CONFIG / "events.json", [entry] + rows[:1999])
+        rows = [entry] + rows[:1999]
+        sc.save(CONFIG / "events.json", rows)
+        _events = rows
 
 
 def local_options():
-    state = load("settings.json", {})
-    stored = state.get("options", {})
+    state = settings()
+    stored = dict(state.get("options", {}))
     if "encoder" in state:
         stored["encoder"] = state["encoder"]
     return {k: v for k, v in stored.items() if k in DEFAULTS}
@@ -71,9 +92,17 @@ def endpoint(opts=None):
                           pref.OVERRIDES.get("pin"), opts["activeIp"])
 
 
+def refresh_pin():
+    global _local_pin
+    _local_pin = (CONFIG / "ftp.json").is_file()
+
+
+def pin_set():
+    return "pin" in pref.OVERRIDES or _local_pin
+
+
 def configured(opts=None):
-    target = endpoint(opts)
-    return bool(target.host and (target.pin or target.config.is_file()))
+    return bool((opts or options())["host"] and pin_set())
 
 
 def row(video, meta):
@@ -111,7 +140,7 @@ def scan_video(video):
 
 
 def index():
-    global _items
+    global _items, free_bytes
     found = {}
     conflicts = []
     with sc.locked(DATA):
@@ -132,6 +161,8 @@ def index():
             duplicate = found.pop(number)
             log(f"Dubbele opname-ID bij {duplicate['title']}. Controleer de kopieën.", "Systeem")
         _items = found
+        free_bytes = shutil.disk_usage(DATA).free
+        refresh_pin()
     return len(found)
 
 
@@ -164,6 +195,9 @@ def change(number, action):
 
 def claim():
     global _converting
+    # Open zelfs de map voor het bestandsslot niet als er geen werk is.
+    if _converting or not any(r["proxy"] == "wachtrij" for r in _items.copy().values()):
+        return None
     with sc.locked(DATA):
         queue = (r for r in _items.values() if r["proxy"] == "wachtrij")
         item = max(queue, key=lambda r: r["recorded"], default=None)
@@ -181,7 +215,7 @@ def claim():
 
 
 def finish(item, outputs=None, codec=None, duration=None):
-    global _converting
+    global _converting, free_bytes
     with sc.locked(DATA):
         try:
             video, meta = current(item["id"])
@@ -197,11 +231,20 @@ def finish(item, outputs=None, codec=None, duration=None):
                     temp.replace(target)
                     meta["local"][ext] = sc.stamp(target)
                 meta.update(proxy="klaar", codec=codec, duration=duration)
+                free_bytes = shutil.disk_usage(DATA).free
             else:
                 meta["proxy"] = "fout"
             update(video, meta)
         finally:
             _converting = None
+
+
+def discard_stale(item):
+    """Een tijdens conversie verdwenen set pas bij de volgende scan weer zoeken."""
+    global _converting
+    if _items.get(item["id"]) is item:
+        _items.pop(item["id"], None)
+    _converting = None
 
 
 def observe(first, second, complete=False, now=None):

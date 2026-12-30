@@ -256,8 +256,11 @@ onder `environment:`. Bestaande opnames blijven staan.
   extensies en wijzigingstijden. Stop Recorder bij grote verplaatsingen of
   als je via een ander bestandssysteem kopieert. Bewerk geen bestanden
   tijdens synchronisatie of conversie.
-- Recorder herkent ook lokale `.ts`-bestanden. De knop **Bibliotheek opnieuw
-  scannen** werkt zonder tuner. Verborgen mappen en NAS-systeemmappen die
+- Recorder herkent ook lokale `.ts`-bestanden. Bij het starten en na elke
+  synchronisatie bouwt Recorder de bibliotheek in het geheugen op. Ook na een
+  onderbroken synchronisatie verschijnen de voltooide downloads. Klik na
+  handmatige wijzigingen boven de opnames op **Vernieuw**. Dit leest de
+  lokale bestanden zonder de tuner te benaderen. Verborgen mappen en NAS-systeemmappen die
   beginnen met `.`, `#` of `@` worden overgeslagen.
 - Een ontbrekende `.jpg` of `.mp4` wordt opnieuw gemaakt. De `.json`
   bevat onder meer het slot en de bronkoppeling: bewaar dit bestand in je back-up.
@@ -266,8 +269,17 @@ onder `environment:`. Bestaande opnames blijven staan.
   een conflict eerst naar een veilige map en probeer de conversie opnieuw.
   Bij beschadigde JSON slaat Recorder de set over en meldt dit in het logboek.
 - Verwijder je alle bijbehorende bestanden, dan verdwijnt de opname uit de
-  bibliotheek. Staat ze nog op de Humax, dan wordt ze opnieuw opgehaald
+  bibliotheek bij de volgende scan. Staat ze nog op de Humax, dan wordt ze opnieuw opgehaald
   bij de volgende synchronisatie. Recorder houdt geen verwijderlijst bij.
+
+### Slaapstand van de NAS
+
+Recorder scant de opnamemappen niet op een timer. De planner, de lege
+videowachtrij en de statusweergave gebruiken gegevens uit het geheugen.
+De vrije ruimte wordt bij een scan en na een conversie gemeten. Bij het
+openen van miniaturen, afspelen, synchroniseren, converteren of opslaan
+van instellingen kunnen schijven wel actief worden. Pas je bestanden in
+`config` handmatig aan, herstart dan de container.
 
 ### Automatisch opruimen
 

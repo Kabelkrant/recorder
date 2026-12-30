@@ -159,9 +159,10 @@ verschillende Humax-mappen krijgt de volgende opname een volgnummer.
 **Verwijder je een volledige set lokaal terwijl de opname nog op de Humax
 staat, dan downloadt Recorder haar bij de volgende synchronisatie opnieuw.**
 
-Recorder leest de bibliotheek bij het starten, ongeveer elke minuut en
-na een synchronisatie. **Bibliotheek opnieuw scannen** leest alleen lokale
-bestanden. Zie [bestandsbeheer en herstel](INSTALLATIE.md#5-bewaren-en-herstellen).
+Recorder leest de bibliotheek bij het starten en na een synchronisatie.
+Heb je zelf bestanden aangepast? Klik boven de opnames op **Vernieuw** om
+alleen de lokale mappen opnieuw te lezen. Er is geen periodieke scan, zodat
+de NAS-schijven in rust kunnen gaan. Zie [bestandsbeheer en herstel](INSTALLATIE.md#5-bewaren-en-herstellen).
 
 ## Instellingen
 
