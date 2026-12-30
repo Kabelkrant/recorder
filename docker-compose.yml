@@ -1,0 +1,35 @@
+services:
+  recorder:
+    image: ghcr.io/kabelkrant/recorder:beta
+    restart: unless-stopped
+    network_mode: host
+    init: true
+    stop_grace_period: 30s
+    environment:
+      # Vervang dit voorbeeldadres door het IPv4-adres van je Humax.
+      HUMAX_HOST: "192.0.2.10"
+      TZ: "Europe/Amsterdam"
+      # Standaard: een HTTPS-proxy met login op dezelfde host.
+      WEB_HOSTNAME: "recorder.example.org"
+      WEB_BIND: "127.0.0.1"
+      WEB_PORT: "8045"
+      TRUSTED_PROXY: "127.0.0.1"
+    volumes:
+      - ./data:/data
+      - ./config:/config
+    # Optioneel: verwijder onderstaande drie commentaartekens voor Intel Quick Sync.
+    # devices:
+    #   - /dev/dri/renderD128:/dev/dri/renderD128
+    #   - /dev/dri/card0:/dev/dri/card0
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"

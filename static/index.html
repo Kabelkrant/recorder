@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Humax · Opnames</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11"/><path d="M10 13v10m5-15v20m5-17 10 7-10 7z"/></svg>Humax</div>
+    <nav>
+      <button data-tab="library" class="selected">Opnames</button>
+      <button data-tab="logs">Logboek</button>
+      <button data-tab="settings">Instellingen</button>
+    </nav>
+    <button class="accent" id="sync"><svg viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 15 3M4 13a8 8 0 0 0 15 3"/></svg><span>Nu synchroniseren</span></button>
+  </div>
+</header>
+<main>
+  <div class="status"><span id="activity"></span><span id="disk"></span></div>
+  <section id="library">
+    <h1>Opnames <small id="count"></small></h1>
+    <div class="tools">
+      <label class="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="search" placeholder="Zoek een opname…" aria-label="Zoek een opname"></label>
+      <select id="filter" aria-label="Filter">
+        <option value="all">Alle opnames</option><option value="locked">Vergrendeld</option>
+        <option value="missing">Van Humax verdwenen</option><option value="ready">Afspeelbaar</option>
+        <option value="pending">Proxy in verwerking</option><option value="error">Conversiefout</option>
+      </select>
+      <select id="sort" aria-label="Sortering">
+        <option value="new">Nieuwste eerst</option><option value="old">Oudste eerst</option>
+        <option value="title">Titel A–Z</option><option value="size">Grootste eerst</option>
+      </select>
+    </div>
+    <div id="grid"></div>
+    <div class="empty" id="empty" hidden>
+      <svg viewBox="0 0 96 76"><rect x="6" y="5" width="84" height="55" rx="10"/><path d="M36 70h24M41 21l18 11-18 11z"/></svg>
+      <h2 id="emptyTitle"></h2><p id="emptyNote"></p>
+      <button id="setup">Naar instellingen</button>
+    </div>
+  </section>
+  <section id="logs" hidden>
+    <h1>Logboek</h1>
+    <div class="tools"><input type="search" id="logsearch" placeholder="Zoek in logboek…" aria-label="Zoek in logboek">
+      <select id="category" aria-label="Categorie"><option value="">Alle activiteiten</option><option>Sync</option><option>Video</option><option>Opschoning</option><option>Systeem</option></select>
+    </div>
+    <div id="events"></div>
+  </section>
+  <section id="settings" hidden>
+    <h1>Instellingen</h1>
+    <div class="columns">
+      <form id="options">
+        <article>
+          <h2>Humax iHDR-5200C</h2>
+          <p><span id="tuner"></span> · HumaxFTP · actieve FTP</p>
+          <label>FTP-pincode<input id="pin" type="password" maxlength="4" pattern="[0-9]{4}" inputmode="numeric" autocomplete="off"></label>
+        </article>
+        <article>
+          <h2>Dagelijkse synchronisatie</h2>
+          <p>Kies tijden waarop de tuner aanstaat. Tijdzone: <span id="timezone"></span>.</p>
+          <div id="windows"></div>
+          <button type="button" id="add">+ Tijdvak toevoegen</button>
+        </article>
+        <article>
+          <h2>Videoconversie</h2>
+          <p>MP4 · H.264 · 360p · AAC</p>
+          <select id="encoder" aria-label="Videoconversie"><option value="auto">Quick Sync met CPU als reserve</option><option value="qsv">Alleen Intel Quick Sync</option><option value="cpu">Alleen CPU</option></select>
+        </article>
+        <article>
+          <h2>Bewaarbeleid</h2>
+          <label class="check"><input type="checkbox" id="cleanup"> Automatisch verwijderen na 7 dagen</label>
+          <p>Alleen na twee geslaagde controles zonder de opname op de Humax. Dit wist het origineel, de bijbestanden en de proxy op de NAS. Vergrendelde en onbeheerde opnames blijven staan.</p>
+        </article>
+        <button class="accent">Wijzigingen opslaan</button>
+      </form>
+      <aside><article>
+        <h2>Diagnose</h2>
+        <p>Test de mappen, Quick Sync, CPU en de FTP-lijst terwijl de tuner aanstaat. Sla de pincode eerst op.</p>
+        <button id="diagnose">Test uitvoeren</button>
+        <pre id="report"></pre><button id="copy" hidden>Rapport kopiëren</button>
+      </article>
+      <article><h2>Handmatig ophalen</h2><p>‘Nu synchroniseren’ start direct voor maximaal één uur, ook buiten de dagelijkse planning. Zet eerst de Humax aan.</p></article></aside>
+    </div>
+  </section>
+</main>
+<dialog id="player">
+  <div class="line"><h2 id="name"></h2><button id="close" aria-label="Sluiten">×</button></div>
+  <video controls playsinline preload="metadata"></video>
+  <p id="detail"></p>
+  <div class="line"><a id="mp4" download>Download 360p</a><a id="ts" download>Origineel voor VLC</a><button id="retry">Proxy opnieuw maken</button></div>
+</dialog>
+<div role="status" id="toast" hidden></div>
+</body>
+</html>

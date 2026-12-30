@@ -1,0 +1,28 @@
+# FTP op de Humax iHDR-5200C
+
+Recorder gebruikt alleen leesopdrachten. De FTP-server van dit model heeft
+een aantal eigenschappen die van belang zijn voor betrouwbare overdrachten.
+
+| Onderdeel | Waarneming |
+|---|---|
+| Aanmelden | Gebruikersnaam `HumaxFTP` en de pincode van het apparaat |
+| Verbinding | `PORT` werkt; `PASV` en `EPSV` niet |
+| Transport | `AUTH TLS` wordt geweigerd; houd FTP binnen een vertrouwd netwerk |
+| Mappen | Start in `/media`; `/media/My Video` kan als `/mnt/hd2/My Video` worden gerapporteerd |
+| Inventaris | `LIST` geeft een UNIX-lijst met groottes, inclusief bestanden groter dan 4 GiB |
+| Metadata | `SIZE`, `MDTM`, `MLST`, `MLSD` en `NLST` zijn niet beschikbaar |
+| Hervatten | `REST` wordt geweigerd: een bestand moet in één tijdvak passen |
+| Bestanden | `.ts` met eventuele `.hmt`, `.nts` en `.thm` |
+
+Een opname die nog loopt is al leesbaar. Tijdens een test leverde `RETR`
+meer bytes dan de vooraf opgevraagde bestandsgrootte en meldde de server
+toch succescode 226. Daarom vergelijkt Recorder twee inventarisaties met
+90 seconden ertussen en controleert het na de download nogmaals de omvang,
+het FTP-antwoord en de kenmerken van de opnamegroep. De definitieve naam
+wordt pas daarna toegekend.
+
+Een gepauzeerde opname kan tijdelijk stabiel lijken. Latere groei wordt bij
+een volgende synchronisatie opnieuw verwerkt. Veranderingen met exact
+dezelfde grootte en FTP-wijzigingstijd zijn niet te herkennen. De datum in
+de opnamenaam heeft voorrang boven de klok in `LIST`. Zonder bruikbare
+datum wordt de dag vóór de eerste overdracht gebruikt.

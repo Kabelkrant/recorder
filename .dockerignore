@@ -1,0 +1,11 @@
+*
+!Dockerfile
+!requirements.txt
+!humax.py
+!library.py
+!worker.py
+!media.py
+!server.py
+!start.py
+!static/
+!static/**

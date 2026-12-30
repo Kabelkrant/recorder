@@ -1,0 +1,77 @@
+name: Recorder
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Build and test (linux/amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate Compose and build
+        run: |
+          docker compose config --quiet
+          docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" -t recorder:test .
+      - name: Test FTP, retention, web interface and FFmpeg
+        run: |
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/tests:ro" -w /tests \
+            recorder:test python -m unittest -bv
+      - name: Smoke test the installed application
+        run: bash ci/smoke.sh
+
+  publish:
+    name: Publish tagged image and release
+    needs: verify
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'Kabelkrant/recorder'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate version
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: Build and verify the release image
+        run: |
+          docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" -t recorder:test .
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/tests:ro" -w /tests \
+            recorder:test python -m unittest -bv
+          bash ci/smoke.sh
+      - name: Push to GHCR and attach Compose files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          channel=stable
+          flags=()
+          if [[ "$VERSION" == *-beta.* ]]; then
+            channel=beta
+            flags+=(--prerelease)
+          fi
+          image=ghcr.io/kabelkrant/recorder
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          for tag in "$VERSION" "$channel"; do
+            docker tag recorder:test "$image:$tag"
+            docker push "$image:$tag"
+          done
+          sed "s|$image:beta|$image:$VERSION|" docker-compose.yml > docker-compose.pinned.yml
+          sed -i "s|$image:beta|$image:$channel|" docker-compose.yml
+          gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
+            --title "Recorder $VERSION" --generate-notes \
+            --notes "Linux amd64 · $image:$VERSION · kanaal $channel. Lees INSTALLATIE.md vóór de eerste start. Gebruik docker-compose.pinned.yml voor deze vaste versie." \
+            docker-compose.yml docker-compose.pinned.yml INSTALLATIE.md
