@@ -3,12 +3,12 @@ services:
     image: ghcr.io/kabelkrant/recorder:beta
     restart: unless-stopped
     ports:
-      - "8045:8045"
-      - "51000-51003:51000-51003"
+      - "8045:8045"                # Webinterface (HTTP)
+      - "51000-51003:51000-51003"  # Actieve FTP: dataverbindingen vanaf de Humax
     init: true
     stop_grace_period: 30s
     environment:
-      HUMAX_HOST: "192.168.1.50"  # IP van de Humax
+      HUMAX_HOST: "192.168.1.50"     # IP van de Humax
       FTP_ACTIVE_IP: "192.168.1.20"  # LAN-IP van de Docker-server
       TZ: "Europe/Amsterdam"
     volumes:

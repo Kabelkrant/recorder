@@ -35,11 +35,11 @@ Stel de dienst niet rechtstreeks bloot aan internet.
 
 1. Maak als gewone gebruiker een projectmap met de submappen `data` en
    `config`. Houd `config` privé.
-2. Sla **één** van de twee bridgevoorbeelden op als `docker-compose.yml`
-   in de projectmap. Pas `HUMAX_HOST` en `FTP_ACTIVE_IP` aan. Het eerste is
-   het adres van de tuner, het tweede het LAN-adres van de Docker-server.
-3. Begin met de CPU-versie als je geen Intel-gpu wilt gebruiken. FFmpeg
-   maakt de proxy’s dan met de software-encoder `libx264`.
+2. Kies het CPU-voorbeeld hieronder of [Intel Quick Sync](#intel-quick-sync).
+   Sla het bestand op als `docker-compose.yml` in de projectmap.
+3. Beide voorbeelden gebruiken standaard **Docker bridge**. Pas de twee
+   IP-adressen aan: `HUMAX_HOST` voor de Humax en `FTP_ACTIVE_IP` voor de
+   Docker-server of NAS. De webpoort kies je onder `ports:`.
 
 [Download het CPU-voorbeeld](https://raw.githubusercontent.com/Kabelkrant/recorder/main/docker-compose.yml)
 
@@ -49,12 +49,12 @@ services:
     image: ghcr.io/kabelkrant/recorder:beta
     restart: unless-stopped
     ports:
-      - "8045:8045"
-      - "51000-51003:51000-51003"
+      - "8045:8045"                # Webinterface (HTTP)
+      - "51000-51003:51000-51003"  # Actieve FTP: dataverbindingen vanaf de Humax
     init: true
     stop_grace_period: 30s
     environment:
-      HUMAX_HOST: "192.168.1.50"  # IP van de Humax
+      HUMAX_HOST: "192.168.1.50"     # IP van de Humax
       FTP_ACTIVE_IP: "192.168.1.20"  # LAN-IP van de Docker-server
       TZ: "Europe/Amsterdam"
     volumes:
@@ -99,10 +99,10 @@ de eerste aanmelding en het bijwerken.
 
 - **Webinterface:** kies de externe poort links van `:`. Met `"8080:8045"`
   open je Recorder op `http://192.168.1.20:8080`. De interne poort blijft 8045.
-- **FTP:** de Humax maakt voor elke lijst en download een verbinding terug
-  naar `FTP_ACTIVE_IP`. De container luistert op zijn eigen netwerkinterface
-  en geeft via `PORT` het LAN-adres van de host door. Laat TCP 51000–51003 aan
-  beide kanten gelijk. De controleverbinding naar poort 21 is uitgaand.
+- **Actieve FTP:** de Humax stuurt bestandslijsten en opnames terug naar
+  `FTP_ACTIVE_IP`. Laat TCP 51000–51003 aan beide kanten gelijk. Recorder
+  opent zelf de verbinding naar de Humax op poort 21, dus die poort hoef
+  je niet te publiceren.
 - **Hostnetwerk:** gebruik [docker-compose.host.yml](docker-compose.host.yml)
   als alternatief. Laat `FTP_ACTIVE_IP` leeg, stel `WEB_BIND` en `WEB_PORT`
   in en laat `ports:` weg. Recorder kiest zelf het adres voor de FTP-terugverbinding.
@@ -123,12 +123,12 @@ services:
     image: ghcr.io/kabelkrant/recorder:beta
     restart: unless-stopped
     ports:
-      - "8045:8045"
-      - "51000-51003:51000-51003"
+      - "8045:8045"                # Webinterface (HTTP)
+      - "51000-51003:51000-51003"  # Actieve FTP: dataverbindingen vanaf de Humax
     init: true
     stop_grace_period: 30s
     environment:
-      HUMAX_HOST: "192.168.1.50"  # IP van de Humax
+      HUMAX_HOST: "192.168.1.50"     # IP van de Humax
       FTP_ACTIVE_IP: "192.168.1.20"  # LAN-IP van de Docker-server
       TZ: "Europe/Amsterdam"
     volumes:

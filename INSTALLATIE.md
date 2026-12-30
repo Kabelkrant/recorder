@@ -57,15 +57,31 @@ een eerdere Humax-taak uit. Bewaar `.humax.json` bij de opnames.
 
 ## 2. Instellen en starten
 
-Vervang de voorbeeldwaarden in `environment`:
+### Docker bridge (standaard)
 
-| Variabele | Betekenis |
-|---|---|
-| `HUMAX_HOST` | Vast IPv4-adres van de Humax |
-| `FTP_ACTIVE_IP` | Bridge: LAN-adres van de Docker-server waar de Humax naar terug kan verbinden. Gebruik geen intern containeradres. |
-| `WEB_BIND` | Voor hostnetwerk: LAN-adres van de Docker-server of `127.0.0.1` voor uitsluitend lokale toegang |
-| `WEB_PORT` | Voor hostnetwerk: vrije TCP-poort, standaard `8045` |
-| `TZ` | Lokale tijdzone voor de planning, standaard `Europe/Amsterdam` |
+Pas in het [CPU-voorbeeld](docker-compose.yml) of het
+[Quick Sync-voorbeeld](docker-compose.qsv.yml) de twee IP-adressen aan.
+Dit zijn de relevante regels onder `services.recorder`:
+
+```yaml
+    ports:
+      - "8045:8045"                # Webinterface (HTTP)
+      - "51000-51003:51000-51003"  # Actieve FTP: dataverbindingen vanaf de Humax
+    environment:
+      HUMAX_HOST: "192.168.1.50"     # IP van de Humax
+      FTP_ACTIVE_IP: "192.168.1.20"  # LAN-IP van de Docker-server
+      TZ: "Europe/Amsterdam"
+```
+
+- **Webinterface:** verander alleen het getal links van `:` als je een andere
+  webpoort wilt. Met `"8080:8045"` open je `http://192.168.1.20:8080`.
+- **Actieve FTP:** gebruik voor `FTP_ACTIVE_IP` het LAN-adres van de server
+  of NAS dat de Humax kan bereiken. Laat de vier poorten aan beide kanten
+  gelijk. De Humax gebruikt ze voor bestandslijsten en opnames.
+
+De korte notatie bindt aan alle hostinterfaces. Beperk op een server met
+meerdere netwerken de koppelingen tot het LAN-adres, bijvoorbeeld
+`"192.168.1.20:8045:8045"` en `"192.168.1.20:51000-51003:51000-51003"`.
 
 Zie de [volledige lijst met variabelen](README.md#instellingen) voor
 planning, toegang, FTP-poort, bewaartermijn en video. Expliciete variabelen
@@ -75,19 +91,13 @@ wilt wijzigen. Laat bij bridge `FTP_ACTIVE_IP` bij de eerste start ingesteld:
 IPv4-interfaces te luisteren. Zonder terugbeladres luistert `auto` alleen
 op localhost.
 
-### Netwerk kiezen
+### Alternatief: hostnetwerk
 
-**Bridge (standaard):** gebruik `ports:` met `"8045:8045"` voor de
-webinterface en `"51000-51003:51000-51003"` voor actieve FTP. Alleen het
-linker getal van de webkoppeling hoef je te veranderen als je een andere
-poort wilt gebruiken. Met `"8080:8045"` wordt het adres `http://<server-IP>:8080`.
-De korte notatie bindt aan alle hostinterfaces. Beperk op een server met
-meerdere netwerken ook de koppelingen tot het LAN-adres, bijvoorbeeld
-`"192.168.1.20:8045:8045"` en `"192.168.1.20:51000-51003:51000-51003"`.
-
-**Hostnetwerk:** kies `network_mode: host` zonder `ports:` en zonder
-`FTP_ACTIVE_IP`. Gebruik `WEB_BIND` en `WEB_PORT` zoals in
-`docker-compose.host.yml`. De tuner krijgt automatisch het lokale adres
+Gebruik [docker-compose.host.yml](docker-compose.host.yml) met
+`network_mode: host` zonder `ports:` en zonder `FTP_ACTIVE_IP`. Stel
+`WEB_BIND` in op het LAN-adres van de server of `127.0.0.1` voor uitsluitend
+lokale toegang. Kies met `WEB_PORT` een vrije webpoort (standaard `8045`).
+De tuner krijgt automatisch het lokale adres
 van de FTP-controleverbinding. Voor Quick Sync kun je hetzelfde blok
 `devices:` uit het QSV-voorbeeld toevoegen.
 
@@ -97,6 +107,8 @@ bridge of er nog een lokaal luisteradres is opgeslagen. Kies dan
 Controleer bij de overstap naar hostmodus dat ook het lokale terugbeladres
 leeg is. Gebruik zo nodig `FTP_ACTIVE_IP: ""`. Maak de container na een
 wijziging aan het netwerk opnieuw aan.
+
+### Project starten
 
 Op Linux: controleer met `docker compose config --quiet` en start met
 `docker compose up -d`. Op Synology:
