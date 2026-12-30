@@ -8,6 +8,7 @@ maakt automatisch een lichte MP4-versie voor de browser.
 
 - [Installatie, beveiliging en updates](INSTALLATIE.md)
 - [Alle omgevingsvariabelen en voorrang](#instellingen)
+- [Extra beveiliging](INSTALLATIE.md#extra-beveiliging) · [Logrotatie](INSTALLATIE.md#logrotatie)
 - [Docker Compose voor CPU](docker-compose.yml) · [Docker Compose voor Intel Quick Sync](docker-compose.qsv.yml)
 - [Alternatief met hostnetwerk](docker-compose.host.yml)
 - [Versies en vastgezette Compose-bestanden](https://github.com/Kabelkrant/recorder/releases)
@@ -25,9 +26,9 @@ maakt automatisch een lichte MP4-versie voor de browser.
 
 ## Docker Compose
 
-> **Versie:** bridge en `FTP_ACTIVE_IP` zitten op `main`, na bèta 2.
-> Gebruik bij een bestaand image het Compose-bestand uit dezelfde release.
-> Wil je bridge nu testen? [Bouw dan vanuit de broncode](INSTALLATIE.md#zelf-bouwen-vanaf-main).
+> **Beschikbaarheid:** `:latest` komt beschikbaar bij de eerste stabiele release.
+> Tot die tijd kun je [zelf bouwen vanaf main](INSTALLATIE.md#zelf-bouwen-vanaf-main)
+> of het Compose-bestand van een [gepubliceerde bèta](https://github.com/Kabelkrant/recorder/releases) gebruiken zodra die beschikbaar is.
 
 Recorder biedt HTTP op het lokale netwerk. Een reverse proxy is optioneel.
 Gebruik een vertrouwd netwerk: HTTP en de FTP-verbinding zijn onversleuteld.
@@ -35,43 +36,32 @@ Stel de dienst niet rechtstreeks bloot aan internet.
 
 1. Maak als gewone gebruiker een projectmap met de submappen `data` en
    `config`. Houd `config` privé.
-2. Kies het CPU-voorbeeld hieronder of [Intel Quick Sync](#intel-quick-sync).
-   Sla het bestand op als `docker-compose.yml` in de projectmap.
-3. Beide voorbeelden gebruiken standaard **Docker bridge**. Pas de twee
-   IP-adressen aan: `HUMAX_HOST` voor de Humax en `FTP_ACTIVE_IP` voor de
-   Docker-server of NAS. De webpoort kies je onder `ports:`.
+2. Sla het voorbeeld hieronder op als `docker-compose.yml` in de projectmap.
+   Voor [Intel Quick Sync](#intel-quick-sync) voeg je één blok toe.
+3. Pas de IP-adressen aan: `HUMAX_HOST` voor de Humax en `FTP_ACTIVE_IP`
+   voor de Docker-server of NAS. De webpoort kies je onder `ports:`.
 
 [Download het CPU-voorbeeld](https://raw.githubusercontent.com/Kabelkrant/recorder/main/docker-compose.yml)
 
 ```yaml
 services:
   recorder:
-    image: ghcr.io/kabelkrant/recorder:beta
+    image: ghcr.io/kabelkrant/recorder:latest
     restart: unless-stopped
+    init: true
+
     ports:
       - "8045:8045"                # Webinterface (HTTP)
       - "51000-51003:51000-51003"  # Actieve FTP: dataverbindingen vanaf de Humax
-    init: true
-    stop_grace_period: 30s
+
     environment:
       HUMAX_HOST: "192.168.1.50"     # IP van de Humax
       FTP_ACTIVE_IP: "192.168.1.20"  # LAN-IP van de Docker-server
       TZ: "Europe/Amsterdam"
+
     volumes:
       - ./data:/data
       - ./config:/config
-    read_only: true
-    tmpfs:
-      - /tmp:size=64m,mode=1777
-    cap_drop: [ALL]
-    cap_add: [SETUID, SETGID]
-    security_opt:
-      - no-new-privileges:true
-    logging:
-      driver: json-file
-      options:
-        max-size: "5m"
-        max-file: "3"
 ```
 
 De korte `ports:`-notatie publiceert op alle hostinterfaces. Gebruik dit
@@ -79,7 +69,7 @@ alleen op een interne server. Om de poorten aan één LAN-adres te koppelen,
 gebruik bijvoorbeeld `"192.168.1.20:8045:8045"` en
 `"192.168.1.20:51000-51003:51000-51003"`.
 
-Start vanuit de projectmap met het bijbehorende release-image:
+Voor een gepubliceerd image start je Recorder vanuit de projectmap:
 
 ```sh
 docker compose pull
@@ -115,39 +105,12 @@ geef je de container toegang tot het renderapparaat. Controleer vooraf of
 het apparaat, kies dan het CPU-voorbeeld: Docker kan een container met een
 ontbrekende apparaatkoppeling niet starten.
 
-[Download het volledige Quick Sync-voorbeeld](https://raw.githubusercontent.com/Kabelkrant/recorder/main/docker-compose.qsv.yml)
+Voeg onder `services.recorder` dit blok toe op dezelfde hoogte als `volumes:`
+of [download het volledige Quick Sync-voorbeeld](https://raw.githubusercontent.com/Kabelkrant/recorder/main/docker-compose.qsv.yml).
 
 ```yaml
-services:
-  recorder:
-    image: ghcr.io/kabelkrant/recorder:beta
-    restart: unless-stopped
-    ports:
-      - "8045:8045"                # Webinterface (HTTP)
-      - "51000-51003:51000-51003"  # Actieve FTP: dataverbindingen vanaf de Humax
-    init: true
-    stop_grace_period: 30s
-    environment:
-      HUMAX_HOST: "192.168.1.50"     # IP van de Humax
-      FTP_ACTIVE_IP: "192.168.1.20"  # LAN-IP van de Docker-server
-      TZ: "Europe/Amsterdam"
-    volumes:
-      - ./data:/data
-      - ./config:/config
     devices:
       - /dev/dri/renderD128:/dev/dri/renderD128
-    read_only: true
-    tmpfs:
-      - /tmp:size=64m,mode=1777
-    cap_drop: [ALL]
-    cap_add: [SETUID, SETGID]
-    security_opt:
-      - no-new-privileges:true
-    logging:
-      driver: json-file
-      options:
-        max-size: "5m"
-        max-file: "3"
 ```
 
 1. Start de container. Ga naar **Instellingen → Videoconversie**.
@@ -162,9 +125,8 @@ Decoderen, schalen en de-interlacing gebeuren op de CPU.
 
 ## Instellingen
 
-**Beschikbaar op `main` na bèta 2.** De volgende instellingen zijn zowel
+De volgende instellingen zijn zowel
 via `environment:` in Docker Compose als via **Instellingen** aan te passen.
-Het gepubliceerde bètakanaal krijgt deze uitbreiding bij een volgende release.
 
 **Compose heeft per veld voorrang.** In de webinterface staat naast het
 veld de variabelenaam, `Lokaal` of `Standaard`. Velden met een expliciete
@@ -189,7 +151,7 @@ of de standaard. Een gewone herstart leest geen gewijzigd Compose-bestand.
 | `WEB_PORT` | `8045` | Interne HTTP-poort, 1024–65535 behalve 51000–51003. Bij bridge wijzig je de externe poort via `ports:`. |
 | `WEB_ACCESS_CODE` / `WEB_ACCESS_CODE_FILE` | Automatisch gegenereerd | Toegangscode van 24–128 afdrukbare ASCII-tekens zonder spaties, of een bestandspad in de container. |
 
-De twee volledige Compose-voorbeelden hierboven zetten drie velden vast.
+Het standaardvoorbeeld zet drie velden vast: `HUMAX_HOST`, `FTP_ACTIVE_IP` en `TZ`.
 Wil je bijvoorbeeld het tijdschema, de bewaartermijn en de encoder ook
 centraal beheren? Voeg dit toe onder het bestaande `environment:`:
 
@@ -237,9 +199,14 @@ wijzig je uitsluitend in Compose.
 
 ## Updates
 
-Het voorbeeld volgt `ghcr.io/kabelkrant/recorder:beta`. Gebruik een vaste
-versie uit een release voor voorspelbare upgrades. Maak voor updates een
-back-up van de opnames en de instellingen.
+Kies de tag achter `ghcr.io/kabelkrant/recorder:`:
+
+- `latest` volgt de nieuwste stabiele release.
+- `beta` volgt de nieuwste testversie.
+- Een versienummer uit een release zet de versie vast.
+
+Maak eerst een back-up van de opnames en instellingen. Volg daarna de
+[instructies voor updates](INSTALLATIE.md#6-updates-en-teruggaan).
 
 ## Compatibiliteit
 
@@ -254,7 +221,7 @@ Docker bridge en het Linux-hostnetwerk. Op arm64 gebruik je de CPU.
 `docker build -t recorder:test .` bouwt lokaal. GitHub Actions bouwt en
 test wijzigingen op `main` en in pull requests. Tags als `v0.1.0-beta.1`
 publiceren na de tests een prerelease met versietag en `beta`; een tag als
-`v1.0.0` publiceert een release met versietag en `stable`.
+`v1.0.0` publiceert een release met versietag en `latest`.
 
 De eigen code valt onder de [MIT-licentie](LICENSE). Voor meegeleverde
 software, waaronder FFmpeg en de Intel-driver, gelden de eigen licenties.

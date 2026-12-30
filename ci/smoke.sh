@@ -4,6 +4,7 @@ set -euo pipefail
 root=$(mktemp -d)
 mkdir "$root/config" "$root/data"
 mode=${1:-bridge}
+security=()
 if [[ "$mode" == bridge ]]; then
     gateway=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
     network=(-p 127.0.0.1:18045:8045 -p "$gateway:51000-51003:51000-51003"
@@ -11,10 +12,12 @@ if [[ "$mode" == bridge ]]; then
     url=http://127.0.0.1:18045
 else
     network=(--network host -e HUMAX_HOST=192.168.1.50 -e WEB_BIND=127.0.0.1)
+    # Test bij het hostnetwerk ook de optionele beperkingen uit INSTALLATIE.md.
+    security=(--read-only --tmpfs /tmp:size=64m,mode=1777 --cap-drop ALL
+              --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges:true)
     url=http://127.0.0.1:8045
 fi
-container=$(docker run -d "${network[@]}" --init --read-only --tmpfs /tmp \
-    --cap-drop ALL --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges:true \
+container=$(docker run -d "${network[@]}" --init "${security[@]}" \
     -v "$root/config:/config" -v "$root/data:/data" \
     recorder:test)
 trap 'docker logs "$container"; docker rm -f "$container" >/dev/null' EXIT

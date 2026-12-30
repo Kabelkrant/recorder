@@ -1,9 +1,12 @@
 # Recorder op een Linux Docker-server of NAS
 
-Gebruik Docker Engine met Compose op Linux (amd64 of arm64). De server
-haalt het passende image uit GitHub Container Registry (GHCR). De
-webinterface werkt met HTTP op je lokale netwerk. Een reverse proxy is
-optioneel en blijft in eigen beheer.
+Gebruik Docker Engine met Compose op Linux (amd64 of arm64). De webinterface
+werkt met HTTP op je lokale netwerk. Een reverse proxy is optioneel en blijft
+in eigen beheer.
+
+De voorbeelden op `main` gebruiken `:latest` voor stabiele releases.
+Zolang er geen stabiele release is, kun je [zelf bouwen](#zelf-bouwen-vanaf-main)
+of het bijbehorende Compose-bestand van een gepubliceerde bèta gebruiken.
 
 ## 1. Projectmap
 
@@ -23,10 +26,9 @@ en in `config` de instellingen, toegangscode, proxyvideo’s en database.
 
 ### Zelf bouwen vanaf main
 
-Bridge vereist een versie van na bèta 2. Tot de volgende release kun je
-de [broncode van main](https://github.com/Kabelkrant/recorder/archive/refs/heads/main.zip)
-uitpakken en de map met `Dockerfile` als projectmap gebruiken. Vervang
-in het gekozen Compose-bestand de regel `image: ghcr.io/kabelkrant/recorder:beta`
+Pak de [broncode van main](https://github.com/Kabelkrant/recorder/archive/refs/heads/main.zip)
+uit en gebruik de map met `Dockerfile` als projectmap. Vervang
+in het gekozen Compose-bestand de regel `image: ghcr.io/kabelkrant/recorder:latest`
 door `build: .` met dezelfde inspringing. Maak de mappen hierboven aan en
 pas de adressen hieronder aan. Start met `docker compose up -d --build`
 of laat Container Manager het project bouwen. Houd bij een overgang naar
@@ -50,8 +52,9 @@ gebruiker lees- en schrijfrechten in `config` en `data`. Houd
 configuratiemap en de opnamemap worden respectievelijk `/config` en `/data`
 binnen de container. Bewaar geen andere media in de opnamemap.
 
-Download het gewenste bestand uit de [releases](https://github.com/Kabelkrant/recorder/releases).
-Plaats het in de projectmap. Voor een bestaande opnamemap kun je `./data`
+Gebruik je een gepubliceerd image? Plaats het Compose-bestand uit de
+[release](https://github.com/Kabelkrant/recorder/releases) in de projectmap.
+Voor een bestaande opnamemap kun je `./data`
 vervangen door een absoluut NAS-pad. Behoud het gedeelte `:/data`. Schakel
 een eerdere Humax-taak uit. Bewaar `.humax.json` bij de opnames.
 
@@ -67,6 +70,7 @@ Dit zijn de relevante regels onder `services.recorder`:
     ports:
       - "8045:8045"                # Webinterface (HTTP)
       - "51000-51003:51000-51003"  # Actieve FTP: dataverbindingen vanaf de Humax
+
     environment:
       HUMAX_HOST: "192.168.1.50"     # IP van de Humax
       FTP_ACTIVE_IP: "192.168.1.20"  # LAN-IP van de Docker-server
@@ -111,20 +115,21 @@ wijziging aan het netwerk opnieuw aan.
 ### Project starten
 
 Op Linux: controleer met `docker compose config --quiet` en start met
-`docker compose up -d`. Op Synology:
+`docker compose up -d` (of `docker compose up -d --build` bij een lokale build).
+Op Synology:
 
 1. Open **Container Manager → Project → Maken**.
 2. Gebruik projectnaam `recorder` en pad `/docker/recorder` (op volume 1).
 3. Kies het bestaande `docker-compose.yml` in deze map. Als DSM alleen
    een editor toont, plak daar de volledige inhoud van dat bestand.
 4. Laat Web Station uit. Er is geen extra poortkoppeling nodig.
-5. Kies **Gereed** en laat het project het image ophalen en starten.
+5. Kies **Gereed** en laat het project het image ophalen of bouwen en starten.
    Controleer het containerlog.
 
-De opstartcode gebruikt kort de
-rechten om naar de DSM-gebruiker en de apparaatgroepen te wisselen. Daarna
-draaien webserver, planner en FFmpeg onder de DSM-gebruiker. Er is geen
-privileged-modus, Docker-socket of aparte beheerpoort.
+`init: true` laat Docker stopsignalen doorgeven en beëindigde subprocessen
+opruimen. De opstartcode wisselt naar de eigenaar van `config` en stelt
+de apparaatgroepen in. De webserver, planner en FFmpeg draaien daarna
+onder die gebruiker.
 
 Voor een eigen niet-rootgebruiker kun je optioneel `user: "UID:GID"` met
 de juiste numerieke waarden opnemen onder de service. Die gebruiker moet
@@ -138,6 +143,46 @@ Bij een beschikbaar apparaat maar mislukte Quick Sync-conversie probeert
 de standaardinstelling automatisch nogmaals met de CPU. De hardwareversnelling
 betreft het **encoderen**; decoderen, schalen en de-interlacing gebruiken de CPU.
 Er draait één conversie tegelijk. Dit kan tegelijk met Jellyfin belasting geven.
+
+### Extra beveiliging
+
+Optioneel: voeg dit blok toe onder `services.recorder`, op dezelfde hoogte
+als `volumes:`. De opnamemap en configuratiemap blijven beschrijfbaar.
+
+```yaml
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
+    security_opt:
+      - no-new-privileges:true
+```
+
+- `read_only` maakt het bestandssysteem van de container alleen-lezen.
+  `tmpfs` houdt `/tmp` beschrijfbaar voor onder andere de videotest, met
+  een limiet van 64 MiB.
+- `cap_drop` en `cap_add` beperken de rechten bij het opstarten tot het
+  wisselen van gebruiker en groepen. Houd deze regels bij elkaar.
+- `no-new-privileges` voorkomt dat een proces extra rechten krijgt door
+  een programma te starten.
+
+### Logrotatie
+
+Het standaardvoorbeeld gebruikt de loginstellingen van je Docker-server.
+Als die de loggrootte niet beperken, kun je dit blok toevoegen onder
+`services.recorder`, op dezelfde hoogte als `volumes:`:
+
+```yaml
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+```
+
+Docker bewaart dan maximaal drie logbestanden van ongeveer 5 MiB per stuk.
+Het logboek in de webinterface blijft apart in de database staan.
 
 ## 3. Lokale HTTP-toegang
 
@@ -226,7 +271,7 @@ als samenhangende set.
 
 Plan een update buiten de synchronisatie en videoconversie. Lees de
 release-opmerkingen. Bewaar je eigen paden en netwerkinstellingen. Bij
-een kanaaltag (`beta` of later `stable`) haal je het nieuwe image op en
+een kanaaltag (`latest` voor stabiele versies of `beta` voor testversies) haal je het nieuwe image op en
 maak je de container opnieuw aan. Alleen herstarten houdt het oude image.
 Gebruik in Container Manager de image-update en bouw het project opnieuw
 met hetzelfde Compose-bestand. Via de terminal in de projectmap:

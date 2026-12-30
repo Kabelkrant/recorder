@@ -154,9 +154,11 @@ class ContainerTests(unittest.TestCase):
     def test_compose_documentation(self):
         project = Path(__file__).parent
         readme = (project / "README.md").read_text()
-        examples = re.findall(r"```yaml\n(.*?)```", readme, re.S)
-        expected = [(project/name).read_text() for name in ("docker-compose.yml", "docker-compose.qsv.yml")]
-        self.assertEqual(examples, expected)
+        base, devices = re.findall(r"```yaml\n(.*?)```", readme, re.S)
+        self.assertEqual(base, (project / "docker-compose.yml").read_text())
+        self.assertEqual(base + "\n" + devices, (project / "docker-compose.qsv.yml").read_text())
+        for name in ("docker-compose.yml", "docker-compose.qsv.yml", "docker-compose.host.yml"):
+            self.assertIn("image: ghcr.io/kabelkrant/recorder:latest\n", (project / name).read_text())
 
     def test_settings_coverage(self):
         project = Path(__file__).parent

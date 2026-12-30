@@ -75,7 +75,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          channel=stable
+          channel=latest
           flags=()
           if [[ "$VERSION" == *-beta.* ]]; then
             channel=beta
@@ -92,10 +92,10 @@ jobs:
           done
           docker buildx imagetools create -t "$image:$VERSION" -t "$image:$channel" \
             "$image:$VERSION-amd64" "$image:$VERSION-arm64"
-          sed "s|$image:beta|$image:$VERSION|" docker-compose.yml > docker-compose.pinned.yml
-          sed "s|$image:beta|$image:$VERSION|" docker-compose.qsv.yml > docker-compose.qsv.pinned.yml
-          sed "s|$image:beta|$image:$VERSION|" docker-compose.host.yml > docker-compose.host.pinned.yml
-          sed -i "s|$image:beta|$image:$channel|" docker-compose.yml docker-compose.qsv.yml docker-compose.host.yml
+          for file in docker-compose.yml docker-compose.qsv.yml docker-compose.host.yml; do
+            sed "s|$image:latest|$image:$VERSION|" "$file" > "${file%.yml}.pinned.yml"
+            sed -i "s|$image:latest|$image:$channel|" "$file"
+          done
           gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
             --title "Recorder $VERSION" --generate-notes \
             --notes "Linux amd64 en arm64 · $image:$VERSION · kanaal $channel. Zie INSTALLATIE.md. Kies één Compose-bestand: bridge met CPU of Intel (qsv), of hostnetwerk (host). Met pinned zet je de versie vast." \
