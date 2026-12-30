@@ -1,10 +1,26 @@
-# Recorder voor Synology Container Manager en Linux
+# Recorder op een Linux Docker-server of NAS
 
-Gebruik het Linux-image voor amd64 uit GitHub Container Registry (GHCR).
-Op een Synology met Container Manager heb je het Compose-bestand en twee
-blijvende mappen nodig. Je NAS hoeft zelf geen software te compileren.
+Gebruik Docker Engine met Compose op Linux (amd64 of arm64). De server
+haalt het passende image uit GitHub Container Registry (GHCR). De
+webinterface werkt met HTTP op je lokale netwerk. Een reverse proxy is
+optioneel en blijft in eigen beheer.
 
-## 1. Mappen op de NAS
+## 1. Projectmap
+
+Maak als gewone gebruiker de mappen aan:
+
+```sh
+mkdir -p recorder/data recorder/config
+cd recorder
+chmod 700 config
+```
+
+Gebruik `docker-compose.yml` voor CPU of `docker-compose.qsv.yml` voor Intel
+Quick Sync. Beide bestanden zijn zelfstandig bruikbaar. Sla het gekozen
+bestand op als `docker-compose.yml`. In `data` staan de originele opnames
+en in `config` de instellingen, toegangscode, proxyvideo’s en database.
+
+### Synology
 
 Maak in **File Station** een map `docker/recorder` met twee submappen.
 Bij een ander volume of een andere gedeelde map pas je de paden aan.
@@ -15,14 +31,14 @@ Bij een ander volume of een andere gedeelde map pas je de paden aan.
 | `/volume1/docker/recorder/config` | Privémap met instellingen, pincode, SQLite-database, logboek, vergrendelingen en proxy's |
 | `/volume1/docker/recorder/data` | Originele opnames, Humax-bijbestanden en `.humax.json` |
 
-Maak `config` als gewone gebruiker aan (UID vanaf 1000). De container
+Maak `config` als gewone gebruiker aan (geen root). De container
 neemt bij de start de eigenaar en groep van deze map over. Geef deze
 gebruiker lees- en schrijfrechten in `config` en `data`. Houd
 `config` privé; de FTP-client moet zijn pincode kunnen lezen. De
 configuratiemap en de opnamemap worden respectievelijk `/config` en `/data`
 binnen de container. Bewaar geen andere media in de opnamemap.
 
-Download `docker-compose.yml` uit de gewenste [release](https://github.com/Kabelkrant/recorder/releases).
+Download het gewenste bestand uit de [releases](https://github.com/Kabelkrant/recorder/releases).
 Plaats het in de projectmap. Voor een bestaande opnamemap kun je `./data`
 vervangen door een absoluut NAS-pad. Behoud het gedeelte `:/data`. Schakel
 een eerdere Humax-taak uit. Bewaar `.humax.json` bij de opnames.
@@ -33,15 +49,13 @@ Vervang de voorbeeldwaarden in `environment`:
 
 | Variabele | Betekenis |
 |---|---|
-| `HUMAX_HOST` | Vast IPv4-adres van de Humax. `192.0.2.10` is een voorbeeld. |
-| `WEB_HOSTNAME` | DNS-naam van de HTTPS-proxy, zonder schema, poort of pad |
-| `WEB_BIND` | `127.0.0.1` voor een lokale proxy of het interne IPv4-adres van de NAS |
+| `HUMAX_HOST` | Vast IPv4-adres van de Humax |
+| `WEB_BIND` | LAN-adres van de Docker-server of `127.0.0.1` voor uitsluitend lokale toegang |
 | `WEB_PORT` | Vrije lokale TCP-poort, standaard `8045` |
-| `TRUSTED_PROXY` | Werkelijk IPv4-bronadres van de proxy zoals de container dat ziet |
 | `TZ` | Lokale tijdzone voor de planning, standaard `Europe/Amsterdam` |
 
-Stel de toegang in volgens stap 3 voordat je de webinterface gebruikt.
-Voor Quick Sync activeer je de drie uitgecommentarieerde `devices`-regels.
+Op Linux: controleer met `docker compose config --quiet` en start met
+`docker compose up -d`. Op Synology:
 
 1. Open **Container Manager → Project → Maken**.
 2. Gebruik projectnaam `recorder` en pad `/docker/recorder` (op volume 1).
@@ -49,7 +63,7 @@ Voor Quick Sync activeer je de drie uitgecommentarieerde `devices`-regels.
    een editor toont, plak daar de volledige inhoud van dat bestand.
 4. Laat Web Station uit. Er is geen extra poortkoppeling nodig.
 5. Kies **Gereed** en laat het project het image ophalen en starten.
-   Controleer het containerlog. Op Linux gebruik je `docker compose up -d`.
+   Controleer het containerlog.
 
 `network_mode: host` is nodig voor de gekozen actieve FTP-aanpak. De webserver
 luistert uitsluitend op het ingestelde adres. De opstartcode gebruikt kort de
@@ -57,29 +71,37 @@ rechten om naar de DSM-gebruiker en de apparaatgroepen te wisselen. Daarna
 draaien webserver, planner en FFmpeg onder de DSM-gebruiker. Er is geen
 privileged-modus, Docker-socket of aparte beheerpoort.
 
-Ontbreekt een
-apparaat, dan kan Docker het project weigeren te starten. Verwijder in dat
-geval het `devices:`-blok inclusief beide regels en maak de container opnieuw aan.
+Voor een eigen niet-rootgebruiker kun je optioneel `user: "UID:GID"` met
+de juiste numerieke waarden opnemen onder de service. Die gebruiker moet
+zelf beide mappen kunnen beschrijven. Voor Quick Sync heeft die gebruiker
+ook de groep van het apparaat nodig, bijvoorbeeld via `group_add`. De
+standaardopstartcode regelt dit automatisch bij het wisselen van gebruiker.
+
+Ontbreekt een apparaat, dan kan Docker het project weigeren te starten.
+Verwijder in dat geval het `devices:`-blok en maak de container opnieuw aan.
 Bij een beschikbaar apparaat maar mislukte Quick Sync-conversie probeert
 de standaardinstelling automatisch nogmaals met de CPU. De hardwareversnelling
 betreft het **encoderen**; decoderen, schalen en de-interlacing gebruiken de CPU.
 Er draait één conversie tegelijk. Dit kan tegelijk met Jellyfin belasting geven.
 
-## 3. Beveiligde toegang
+## 3. Lokale HTTP-toegang
 
-Gebruik een interne reverse proxy op HTTPS-poort 443 met een geldig certificaat.
-Stuur door naar `http://WEB_BIND:WEB_PORT` met je eigen waarden. De app
-vertrouwt de proxy voor de login. **Beveilig alle routes**, bijvoorbeeld met
-Basic Authentication. Controleer dat anonieme aanvragen op `/`, `/api` én
-`/media/1/original` worden geweigerd. De app controleert de TCP-afzender en
-de Host-header. Andere processen op de proxyserver kunnen ook deze ingang
-gebruiken. Gebruik een vertrouwd netwerk voor de interne HTTP-verbinding.
+Ga naar `http://<server-IP>:8045`. Bij de eerste start maakt Recorder een
+unieke code aan in `config/toegangscode.txt`. Open dit privébestand via
+de server of File Station en voer de code in op het aanmeldscherm. Deze
+code geeft volledige beheerrechten. Deel het bestand niet. De sessie
+verloopt na twaalf uur of bij herstart van de container. Om de code te
+vervangen: stop Recorder, verplaats het bestand naar een veilige privémap
+en start opnieuw. Opnames en instellingen blijven behouden.
 
-Behoud de oorspronkelijke `Host` (`proxy_set_header Host $host;`), de
-`Origin`-header, `Range` en `If-Range`. Zet caching en buffering van grote
-downloads uit. Stuur de Basic Authentication-header na controle niet door
-naar de NAS (`proxy_set_header Authorization "";`). Gebruik de volledige
-hostnaam zonder subpad. Rechtstreeks browsen naar het NAS-IP geeft 403.
+HTTP en FTP gebruiken geen versleuteling. Houd beide op een vertrouwd
+netwerk. De server accepteert alleen verbindingen vanaf privé-IPv4-adressen
+(RFC 1918) en localhost. Stel de dienst niet via internet beschikbaar.
+Een eigen proxy mag HTTP of HTTPS aanbieden. Behoud de oorspronkelijke
+`Host` inclusief eventuele poort en de `Origin`-header, plus `Range` en
+`If-Range` voor het afspelen. Bied de app aan op `/` zonder subpad.
+`WEB_HOSTNAME` en `TRUSTED_PROXY` uit de eerste versie vervallen. Controleer
+bij een upgrade je netwerktoegang en laat oude proxybeveiliging intact.
 
 De NAS opent FTP naar de Humax op TCP-poort 21. De Humax opent voor lijsten en
 downloads verbindingen terug naar de NAS op TCP 51000–51031. Wanneer
@@ -88,7 +110,7 @@ poort hoeft vanaf internet bereikbaar te zijn.
 
 ## 4. Eerste gebruik
 
-1. Zet de Humax aan. Ga via de beveiligde site naar **Instellingen**.
+1. Zet de Humax aan. Ga naar **Instellingen → Algemeen**.
    Vul de viercijferige FTP-pincode in en sla op. Typ deze uitsluitend in de
    webinterface. FTP zelf verzendt gegevens onversleuteld.
 2. Kies **Test uitvoeren**. De diagnose probeert beide mappen te beschrijven,
@@ -112,6 +134,9 @@ poort hoeft vanaf internet bereikbaar te zijn.
    moet in één tijdvak passen. Zonder tijdvakken blijft handmatig starten
    mogelijk. De planner wekt de tuner zelf niet. De videowachtrij loopt ook
    buiten deze tijdvakken door.
+6. Stel onder **Instellingen → Videoconversie** de encoder in. Standaard
+   gebruikt Recorder de CPU. De aparte videotest controleert de beschikbare
+   encoders zonder FTP-verbinding. Zie [Intel Quick Sync](README.md#intel-quick-sync).
 
 ## 5. Bewaren en herstellen
 

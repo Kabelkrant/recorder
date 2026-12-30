@@ -51,6 +51,13 @@ h2{font-size:18px;margin:0;letter-spacing:-.35px}
 .empty{margin:32px 0;text-align:center;padding:80px 20px;border:1px dashed #344153;border-radius:16px}
 .empty svg{color:var(--mint);width:80px;height:70px;margin-bottom:16px;stroke-width:3}
 .empty button{margin:20px auto}
+.login{max-width:440px;margin:9vh auto}
+.login article{padding:32px}
+.login input,.login button{display:block;width:100%;margin-top:8px}
+.login [role=alert]{color:#ffb59b}
+.line.subsections{justify-content:flex-start;margin-bottom:22px}
+.subsections [aria-pressed=true]{color:var(--mint);border-color:var(--mint)}
+#videoSettings article{align-self:start}
 .columns{display:grid;grid-template-columns:3fr 2fr;gap:22px}
 article,#events,dialog{background:var(--panel);border:1px solid var(--line);border-radius:14px}
 article{padding:24px;margin-bottom:18px}

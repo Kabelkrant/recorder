@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inloggen · Recorder</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/login.js"></script>
+</head>
+<body>
+  <main class="login">
+    <article>
+      <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11"/><path d="M10 13v10m5-15v20m5-17 10 7-10 7z"/></svg>Recorder</div>
+      <h1>Inloggen</h1>
+      <p>Je persoonlijke toegangscode staat op de server in de configuratiemap, in <code>toegangscode.txt</code>.</p>
+      <form method="post">
+        <label>Toegangscode<input type="password" id="code" autocomplete="current-password" required autofocus></label>
+        <p role="alert"></p>
+        <button class="accent">Inloggen</button>
+      </form>
+    </article>
+  </main>
+</body>
+</html>

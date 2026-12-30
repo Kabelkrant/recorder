@@ -5,6 +5,7 @@ __pycache__/
 data/
 config/
 ftp.json
+toegangscode.txt
 *.sqlite*
 .humax*
 *.humax-part

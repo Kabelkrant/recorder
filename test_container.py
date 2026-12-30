@@ -1,7 +1,7 @@
 from datetime import datetime
-import os
 from pathlib import Path
 import shutil
+import re
 import subprocess
 import tempfile
 import unittest
@@ -24,9 +24,11 @@ class ContainerTests(unittest.TestCase):
         lib.DATA.mkdir()
         lib.CONFIG.mkdir()
         lib.init()
+        server.init_login()
         self.client = server.app.test_client()
-        self.address = "https://" + server.DOMAIN
-        self.client.environ_base["REMOTE_ADDR"] = server.GATEWAY
+        self.address = "http://192.168.1.20:8045"
+        self.client.environ_base["REMOTE_ADDR"] = "192.168.1.25"
+        self.assertEqual(self.login().status_code, 204)
         self.movie = lib.DATA / "2026-12/30 Woensdag/Film_20261230_2044.ts"
         self.movie.parent.mkdir(parents=True)
         self.movie.write_bytes(b"0123456789")
@@ -41,6 +43,9 @@ class ContainerTests(unittest.TestCase):
     def post(self, path, body=None):
         return self.client.post("/api/" + path, base_url=self.address, json=body or {},
                                 headers={"Origin": self.address, "X-Humax": "1"})
+
+    def login(self):
+        return self.post("login", {"code": (lib.CONFIG / "toegangscode.txt").read_text()})
 
     def get(self, path="/api", **kwargs):
         return self.client.get(path, base_url=self.address, **kwargs)
@@ -98,11 +103,69 @@ class ContainerTests(unittest.TestCase):
         self.observe(10)
         self.assertTrue(self.movie.exists())
 
-    def test_origin_proxy_and_host(self):
-        self.assertEqual(self.client.get("/api").status_code, 403)
+    def test_origin_and_lan(self):
+        self.assertEqual(self.client.get("/api").status_code, 401)
         self.assertEqual(self.client.post("/api/start/sync", base_url=self.address, json={}).status_code, 403)
         self.assertEqual(self.get(environ_overrides={"REMOTE_ADDR":"192.0.2.99"},
-                                  headers={"X-Forwarded-For":server.GATEWAY}).status_code, 403)
+                                  headers={"X-Forwarded-For":"127.0.0.1"}).status_code, 403)
+        self.assertEqual(self.client.post("/api/logout", base_url=self.address, json={},
+                         headers={"Origin": "http://other.example", "X-Humax": "1"}).status_code, 403)
+        self.assertEqual(self.get().status_code, 200)
+
+    def test_access_control(self):
+        self.assertEqual(self.post("logout").status_code, 204)
+        for path in ("/api", "/api/events", "/media/1/original", "/media/1/play"):
+            self.assertEqual(self.get(path).status_code, 401)
+        self.assertEqual(self.post("login", {"code": ""}).status_code, 401)
+        path = lib.CONFIG / "toegangscode.txt"
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        server.init_login()
+        self.assertEqual(self.login().status_code, 204)
+        self.assertNotIn(path.read_text().strip(), self.get().text)
+
+    def test_optional_reverse_proxy(self):
+        self.address = "https://tv.example.org"
+        self.assertEqual(self.login().status_code, 204)
+        self.assertEqual(self.get().status_code, 200)
+
+    def test_encoder_independent(self):
+        self.assertEqual(lib.options()["encoder"], "cpu")
+        self.assertEqual(self.post("video", {"encoder":"auto"}).status_code, 204)
+        self.assertEqual(self.post("options", {"windows":[], "cleanup":False}).status_code, 204)
+        self.assertEqual(lib.options()["encoder"], "auto")
+        self.assertEqual(self.post("video", {"encoder":"qsv"}).status_code, 400)
+        self.assertEqual(self.post("video", {"encoder":"cpu"}).status_code, 204)
+        self.assertEqual(lib.options()["windows"], [])
+
+    def test_video_test_without_tuner(self):
+        with patch.object(media,"qsv_available",return_value=False), \
+             patch.object(media,"encode") as encode, patch.object(humax,"connect") as ftp:
+            media.test_video()
+            ftp.assert_not_called()
+            self.assertEqual(encode.call_count, 1)
+            self.assertFalse(encode.call_args.args[-1])
+
+    def test_compose_documentation(self):
+        project = Path(__file__).parent
+        examples = re.findall(r"```yaml\n(.*?)```", (project/"README.md").read_text(), re.S)
+        expected = [(project/name).read_text() for name in ("docker-compose.yml", "docker-compose.qsv.yml")]
+        self.assertEqual(examples, expected)
+
+    def test_cpu_on_missing_device_and_failure(self):
+        with lib.db() as c:
+            row = c.execute("SELECT * FROM items").fetchone()
+        def fake_encode(inputs, target, hardware):
+            if hardware:
+                raise subprocess.CalledProcessError(1, "ffmpeg")
+            target.write_bytes(b"mp4")
+            return 10
+        for mode, available, calls in (("cpu",True,[False]),("auto",False,[False]),("auto",True,[True,False])):
+            lib.put("encoder", mode)
+            with patch.object(media, "qsv_available", return_value=available), \
+                 patch.object(media, "encode", side_effect=fake_encode) as encode, \
+                 patch.object(subprocess, "run"):
+                media.convert(row)
+                self.assertEqual([call.args[-1] for call in encode.call_args_list], calls)
 
     def test_ranges(self):
         response = self.get("/media/1/original", headers={"Range":"bytes=2-4"})
@@ -142,8 +205,7 @@ class ContainerTests(unittest.TestCase):
         state[self.movie.stem]["files"][self.movie.name][0] = self.movie.stat().st_size
         humax.save(lib.DATA / ".humax.json", state)
         lib.index()
-        with patch.object(os,"access",return_value=True), patch.object(media,"RENDER","/no/device"):
-            self.assertTrue(media.process_next())
+        self.assertTrue(media.process_next())
         item = self.get().json["items"][0]
         self.assertEqual((item["proxy"],item["codec"]),("klaar","CPU"))
         audio = subprocess.check_output(["ffprobe","-v","error","-select_streams","a",

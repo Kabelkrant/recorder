@@ -10,8 +10,16 @@ permissions:
 
 jobs:
   verify:
-    name: Build and test (linux/amd64)
-    runs-on: ubuntu-24.04
+    name: Build and test (linux/${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -20,6 +28,7 @@ jobs:
       - name: Validate Compose and build
         run: |
           docker compose config --quiet
+          docker compose -f docker-compose.qsv.yml config --quiet
           docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" -t recorder:test .
       - name: Test FTP, retention, web interface and FFmpeg
         run: |
@@ -27,6 +36,16 @@ jobs:
             recorder:test python -m unittest -bv
       - name: Smoke test the installed application
         run: bash ci/smoke.sh
+      - name: Save tested release image
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: docker save recorder:test | gzip -1 > "recorder-${{ matrix.arch }}.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: recorder-${{ matrix.arch }}
+          path: recorder-${{ matrix.arch }}.tar.gz
+          compression-level: 0
+          retention-days: 1
 
   publish:
     name: Publish tagged image and release
@@ -45,13 +64,10 @@ jobs:
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
           echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-      - name: Build and verify the release image
-        run: |
-          docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.version=$VERSION" -t recorder:test .
-          docker run --rm --network none -v "$GITHUB_WORKSPACE:/tests:ro" -w /tests \
-            recorder:test python -m unittest -bv
-          bash ci/smoke.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: recorder-*
+          merge-multiple: true
       - name: Push to GHCR and attach Compose files
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -65,13 +81,18 @@ jobs:
           image=ghcr.io/kabelkrant/recorder
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
-          for tag in "$VERSION" "$channel"; do
-            docker tag recorder:test "$image:$tag"
-            docker push "$image:$tag"
+          for arch in amd64 arm64; do
+            docker load -i "recorder-$arch.tar.gz"
+            [[ "$(docker image inspect -f '{{.Architecture}}' recorder:test)" == "$arch" ]]
+            docker tag recorder:test "$image:$VERSION-$arch"
+            docker push "$image:$VERSION-$arch"
           done
+          docker buildx imagetools create -t "$image:$VERSION" -t "$image:$channel" \
+            "$image:$VERSION-amd64" "$image:$VERSION-arm64"
           sed "s|$image:beta|$image:$VERSION|" docker-compose.yml > docker-compose.pinned.yml
-          sed -i "s|$image:beta|$image:$channel|" docker-compose.yml
+          sed "s|$image:beta|$image:$VERSION|" docker-compose.qsv.yml > docker-compose.qsv.pinned.yml
+          sed -i "s|$image:beta|$image:$channel|" docker-compose.yml docker-compose.qsv.yml
           gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
             --title "Recorder $VERSION" --generate-notes \
-            --notes "Linux amd64 · $image:$VERSION · kanaal $channel. Lees INSTALLATIE.md vóór de eerste start. Gebruik docker-compose.pinned.yml voor deze vaste versie." \
-            docker-compose.yml docker-compose.pinned.yml INSTALLATIE.md
+            --notes "Linux amd64 en arm64 · $image:$VERSION · kanaal $channel. Lees INSTALLATIE.md voor de lokale HTTP-login. Kies één Compose-bestand: standaard CPU of qsv voor Intel. Met pinned zet je de versie vast." \
+            docker-compose*.yml INSTALLATIE.md

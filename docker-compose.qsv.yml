@@ -1,0 +1,29 @@
+services:
+  recorder:
+    image: ghcr.io/kabelkrant/recorder:beta
+    restart: unless-stopped
+    network_mode: host
+    init: true
+    stop_grace_period: 30s
+    environment:
+      HUMAX_HOST: "192.168.1.50"  # IP van de Humax
+      WEB_BIND: "192.168.1.20"    # LAN-IP van de Docker-server
+      WEB_PORT: "8045"
+      TZ: "Europe/Amsterdam"
+    volumes:
+      - ./data:/data
+      - ./config:/config
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"

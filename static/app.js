@@ -21,11 +21,13 @@ async function post(path, body = {}) {
   try {
     const res = await fetch("/api/" + path, {method:"POST",
       headers:{"Content-Type":"application/json","X-Humax":"1"}, body:JSON.stringify(body)});
+    if (res.status===401) { location.replace("/"); return false; }
     if (!res.ok) {
       toast([400,409].includes(res.status) ? await res.text() : `Opdracht mislukt (${res.status})`);
       return false;
     }
-    await refresh();
+    if (path==="logout") location.replace("/");
+    else await refresh();
     return true;
   } catch { toast("Verbinding met Humax verloren."); return false; }
 }
@@ -140,18 +142,23 @@ async function refresh() {
   try {
     const first = !state;
     const res = await fetch("/api");
+    if (res.status===401) { location.replace("/"); return; }
     if (!res.ok) throw new Error();
     state = await res.json();
     const opts = state.options;
     if (first) {
       opts.windows.forEach(w=>slot(...w));
       $("cleanup").checked=opts.cleanup;
-      $("encoder").value=opts.encoder;
+      $("quickSync").checked=opts.encoder==="auto";
     }
     $("tuner").textContent=state.tuner;
     $("timezone").textContent=state.timezone;
     $("pin").placeholder=state.configured ? "Ongewijzigd" : "Vier cijfers";
-    $("sync").disabled=$("diagnose").disabled=!!state.activity;
+    $("sync").disabled=$("diagnose").disabled=$("videoTest").disabled=!!state.activity;
+    $("device").textContent=state.qsv ? "Intel-apparaat toegankelijk. Controleer de werking met de videotest." :
+      "Geen toegang tot /dev/dri/renderD128. Recorder gebruikt de CPU.";
+    $("videoResult").textContent=state.activity==="Videotest" ? "Test loopt…" : state.video_test ?
+      `${state.video_test.tijd}\nCPU: ${state.video_test.CPU}\nQuick Sync: ${state.video_test["Quick Sync"]}` : "";
     $("activity").textContent=state.activity ? state.activity+"…" : !state.configured ? "FTP nog instellen" :
       opts.windows.length ? "Dagelijks · "+opts.windows.map(w=>w.join("–")).join(", ") : "Planning uit";
     $("disk").textContent=size(state.free)+" vrij";
@@ -170,6 +177,20 @@ $("setup").onclick=()=>openTab("settings");
 $("add").onclick=()=>slot();
 $("sync").onclick=()=>post("start/sync");
 $("diagnose").onclick=()=>post("start/diagnose");
+$("logout").onclick=()=>post("logout");
+$("videoTest").onclick=()=>post("start/video");
+for (const section of ["general","video"]) {
+  $(section+"Tab").onclick=()=>{
+    for (const id of ["general","video"]) {
+      $(id+"Settings").hidden=id!==section;
+      $(id+"Tab").setAttribute("aria-pressed",String(id===section));
+    }
+  };
+}
+$("videoOptions").onsubmit=async e=>{
+  e.preventDefault();
+  if (await post("video",{encoder:$("quickSync").checked?"auto":"cpu"})) toast("Videoinstellingen opgeslagen");
+};
 $("close").onclick=()=>$("player").close();
 $("player").onclose=()=>{ video.removeAttribute("src"); video.load(); };
 $("retry").onclick=async()=>{ if (await post(`items/${current.id}/retry`)) $("player").close(); };
@@ -182,7 +203,7 @@ $("options").onsubmit=async e=>{
   const cleanup=$("cleanup").checked;
   if (cleanup && !state.options.cleanup && !confirm("Automatisch verwijderen inschakelen? Ook opnames die al zeven dagen ontbreken kunnen bij de volgende controle definitief worden gewist.")) return;
   const windows=Array.from(document.querySelectorAll(".slot"),line=>Array.from(line.querySelectorAll("input"),i=>i.value));
-  if (await post("options",{windows,cleanup,encoder:$("encoder").value,pin:$("pin").value})) {
+  if (await post("options",{windows,cleanup,pin:$("pin").value})) {
     $("pin").value="";
     toast("Instellingen opgeslagen");
   }

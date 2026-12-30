@@ -12,7 +12,7 @@ import humax
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 CONFIG = Path(os.environ.get("CONFIG_DIR", "/config"))
-DEFAULTS = {"windows": [["01:00", "02:00"]], "cleanup": False, "encoder": "auto"}
+DEFAULTS = {"windows": [["01:00", "02:00"]], "cleanup": False, "encoder": "cpu"}
 
 
 @contextmanager
@@ -60,7 +60,9 @@ def put(key, value):
 
 
 def options():
-    return get("options", DEFAULTS)
+    opts = dict(get("options", DEFAULTS))
+    opts["encoder"] = get("encoder", "cpu")
+    return opts
 
 
 def safe(root, relative):

@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Humax · Opnames</title>
+  <title>Recorder · Opnames</title>
   <link rel="stylesheet" href="/static/style.css">
   <script defer src="/static/app.js"></script>
 </head>
 <body>
 <header>
   <div class="bar">
-    <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11"/><path d="M10 13v10m5-15v20m5-17 10 7-10 7z"/></svg>Humax</div>
+    <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11"/><path d="M10 13v10m5-15v20m5-17 10 7-10 7z"/></svg>Recorder</div>
     <nav>
       <button data-tab="library" class="selected">Opnames</button>
       <button data-tab="logs">Logboek</button>
@@ -50,8 +50,12 @@
     <div id="events"></div>
   </section>
   <section id="settings" hidden>
-    <h1>Instellingen</h1>
-    <div class="columns">
+    <div class="line"><h1>Instellingen</h1><button id="logout">Uitloggen</button></div>
+    <div class="line subsections">
+      <button id="generalTab" aria-pressed="true">Algemeen</button>
+      <button id="videoTab" aria-pressed="false">Videoconversie</button>
+    </div>
+    <div class="columns" id="generalSettings">
       <form id="options">
         <article>
           <h2>Humax iHDR-5200C</h2>
@@ -63,11 +67,6 @@
           <p>Kies tijden waarop de tuner aanstaat. Tijdzone: <span id="timezone"></span>.</p>
           <div id="windows"></div>
           <button type="button" id="add">+ Tijdvak toevoegen</button>
-        </article>
-        <article>
-          <h2>Videoconversie</h2>
-          <p>MP4 · H.264 · 360p · AAC</p>
-          <select id="encoder" aria-label="Videoconversie"><option value="auto">Quick Sync met CPU als reserve</option><option value="qsv">Alleen Intel Quick Sync</option><option value="cpu">Alleen CPU</option></select>
         </article>
         <article>
           <h2>Bewaarbeleid</h2>
@@ -83,6 +82,24 @@
         <pre id="report"></pre><button id="copy" hidden>Rapport kopiëren</button>
       </article>
       <article><h2>Handmatig ophalen</h2><p>‘Nu synchroniseren’ start direct voor maximaal één uur, ook buiten de dagelijkse planning. Zet eerst de Humax aan.</p></article></aside>
+    </div>
+    <div class="columns" id="videoSettings" hidden>
+      <form id="videoOptions">
+        <article>
+          <h2>360p-proxy’s</h2>
+          <p>FFmpeg maakt per opname een MP4 met H.264 en, indien aanwezig, AAC-geluid. Standaard gebeurt dit op de CPU.</p>
+          <label class="check"><input type="checkbox" id="quickSync"> Intel Quick Sync gebruiken</label>
+          <p>Bij een ontbrekend apparaat of een fout met Quick Sync gaat Recorder verder op de CPU. De instelling geldt vanaf de volgende conversie.</p>
+          <p id="device"></p>
+          <button class="accent">Videoinstellingen opslaan</button>
+        </article>
+      </form>
+      <article>
+        <h2>Encoder testen</h2>
+        <p>Maak een korte testvideo via de CPU en, indien toegankelijk, Quick Sync. De Humax mag uit staan.</p>
+        <button id="videoTest">Videotest starten</button>
+        <pre id="videoResult" aria-live="polite"></pre>
+      </article>
     </div>
   </section>
 </main>

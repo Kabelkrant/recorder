@@ -15,6 +15,10 @@ FF = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-threads", "2", "-filter_threa
 TEST = ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=1"]
 
 
+def qsv_available():
+    return os.access(RENDER, os.R_OK | os.W_OK)
+
+
 def encode(inputs, target, hardware):
     device = ["-qsv_device", RENDER] if hardware else []
     encoder = (["-c:v", "h264_qsv", "-preset", "fast", "-b:v", "850k", "-pix_fmt", "nv12"]
@@ -42,12 +46,12 @@ def convert(row):
     temp = lib.proxy(row, "part.mp4")
     thumb = lib.proxy(row, "part.jpg")
     mode = lib.options()["encoder"]
-    hardware = mode == "qsv" or (mode == "auto" and os.access(RENDER, os.R_OK | os.W_OK))
+    hardware = mode == "auto" and qsv_available()
     try:
         try:
             duration = encode(inputs, temp, hardware)
-        except (subprocess.CalledProcessError, ValueError):
-            if not hardware or mode != "auto":
+        except (subprocess.SubprocessError, ValueError, KeyError, OSError):
+            if not hardware:
                 raise
             lib.log("Quick Sync mislukt, opnieuw met CPU: " + row["title"], "Video")
             hardware = False
@@ -88,6 +92,22 @@ def process_next():
     return True
 
 
+def test_video():
+    report = {"tijd": datetime.now().isoformat(timespec="seconds")}
+    for hardware, label in ((True, "Quick Sync"), (False, "CPU")):
+        if hardware and not qsv_available():
+            report[label] = "Geen toegang tot het Intel-apparaat"
+            continue
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                encode(TEST, Path(tmp) / "test.mp4", hardware)
+            report[label] = "H.264 360p geslaagd"
+        except Exception as exc:
+            report[label] = "Mislukt: " + type(exc).__name__
+    lib.put("video_test", report)
+    return report
+
+
 def diagnose():
     report = {"tijd": datetime.now().isoformat(timespec="seconds"),
               "apparaten": {p: os.access(p, os.R_OK | os.W_OK) for p in (RENDER, "/dev/dri/card0")}}
@@ -99,13 +119,7 @@ def diagnose():
             report[label] = {"schrijven": True, "vrij_GB": round(shutil.disk_usage(root).free / 1e9, 1)}
         except OSError:
             report[label] = {"schrijven": False}
-    for hardware, label in ((True, "Quick Sync"), (False, "CPU")):
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                encode(TEST, Path(tmp) / "test.mp4", hardware)
-            report[label] = "H.264 360p geslaagd"
-        except Exception as exc:
-            report[label] = "Mislukt: " + type(exc).__name__
+    report.update(test_video())
     stage = "aanmelden"
     try:
         with humax.connect(lib.CONFIG / "ftp.json") as ftp:

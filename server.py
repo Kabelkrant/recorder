@@ -1,16 +1,17 @@
 """Webinterface, dagplanning en wachtrij. Start één instantie per catalogus."""
-from datetime import datetime
-from ipaddress import IPv4Address
+from datetime import datetime, timedelta
+from ipaddress import IPv4Address, IPv4Network
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
 import sys
 import threading
 import time
 
-from flask import Flask, abort, jsonify, request, send_file
+from flask import Flask, abort, jsonify, request, send_file, session
 from waitress import serve
 
 import humax
@@ -18,25 +19,62 @@ import library as lib
 import media
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 8192
-DOMAIN = os.environ.get("WEB_HOSTNAME", "recorder.example.org").lower()
-GATEWAY = str(IPv4Address(os.environ.get("TRUSTED_PROXY", "127.0.0.1")))
 BIND = IPv4Address(os.environ.get("WEB_BIND", "127.0.0.1"))
 PORT = int(os.environ.get("WEB_PORT", "8045"))
+LAN = tuple(map(IPv4Network, ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+app.config.update(MAX_CONTENT_LENGTH=8192, SECRET_KEY=secrets.token_bytes(32),
+                  SESSION_COOKIE_NAME=f"recorder_{PORT}", SESSION_COOKIE_SAMESITE="Strict",
+                  SESSION_COOKIE_HTTPONLY=True, PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+                  SESSION_REFRESH_EACH_REQUEST=False)
 busy = threading.Lock()
 activity = None
 
 
+def init_login():
+    path = lib.CONFIG / "toegangscode.txt"
+    if not path.exists():
+        with path.open("x", encoding="ascii") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(secrets.token_urlsafe(24) + "\n")
+    if path.is_symlink() or path.stat().st_mode & 0o077:
+        raise PermissionError("Beperk de rechten van toegangscode.txt tot de eigenaar (0600).")
+    code = path.read_text(encoding="ascii").strip()
+    if len(code) < 24:
+        raise ValueError("Ongeldige toegangscode.txt. Stop Recorder en verplaats het bestand.")
+    app.config["LOGIN_CODE"] = code
+
+
 @app.before_request
 def guard():
-    # Gebruik de echte TCP-afzender, nooit X-Forwarded-For.
-    if request.remote_addr != GATEWAY or request.host != DOMAIN:
+    if not any(IPv4Address(request.remote_addr) in network for network in LAN):
         abort(403)
     if request.method == "POST" and (
-        request.headers.get("Origin") != "https://" + DOMAIN or not request.is_json
+        request.headers.get("Origin") not in ("http://" + request.host, "https://" + request.host)
+        or not request.is_json
         or request.headers.get("X-Humax") != "1"
     ):
         abort(403)
+    if request.endpoint not in ("login", "home", "static") and not session.get("authenticated"):
+        abort(401)
+
+
+@app.post("/api/login")
+def login():
+    body = request.get_json()
+    code = body.get("code") if isinstance(body, dict) else None
+    if not isinstance(code, str) or not code.isascii() or not secrets.compare_digest(
+            code.strip(), app.config["LOGIN_CODE"]):
+        abort(401)
+    session.clear()
+    session.permanent = True
+    session["authenticated"] = True
+    return "", 204
+
+
+@app.post("/api/logout")
+def logout():
+    session.clear()
+    return "", 204
 
 
 @app.after_request
@@ -52,7 +90,7 @@ def headers(response):
 
 @app.get("/")
 def home():
-    return app.send_static_file("index.html")
+    return app.send_static_file("index.html" if session.get("authenticated") else "login.html")
 
 
 @app.get("/api")
@@ -63,7 +101,8 @@ def overview():
                  WHERE proxy!='offline' ORDER BY recorded DESC""")]
     return jsonify(items=items, activity=activity, configured=(lib.CONFIG / "ftp.json").exists(),
                    tuner=humax.HOST, timezone=os.environ.get("TZ", "Europe/Amsterdam"),
-                   options=lib.options(), report=lib.get("diagnose"), free=shutil.disk_usage(lib.DATA).free)
+                   options=lib.options(), report=lib.get("diagnose"), qsv=media.qsv_available(),
+                   video_test=lib.get("video_test"), free=shutil.disk_usage(lib.DATA).free)
 
 
 @app.get("/api/events")
@@ -74,7 +113,7 @@ def events():
 
 def valid_options(body):
     windows = body.get("windows")
-    if (type(body.get("cleanup")) is not bool or body.get("encoder") not in ("auto", "cpu", "qsv")
+    if (type(body.get("cleanup")) is not bool
             or not isinstance(windows, list) or len(windows) > 24):
         return False
     for pair in windows:
@@ -104,8 +143,19 @@ def settings():
             humax.save(lib.CONFIG / "ftp.json", ["HumaxFTP", pin])
         finally:
             busy.release()
-    lib.put("options", {k: body[k] for k in lib.DEFAULTS})
+    lib.put("options", {"windows": body["windows"], "cleanup": body["cleanup"]})
     lib.log("Instellingen opgeslagen.", "Systeem")
+    return "", 204
+
+
+@app.post("/api/video")
+def video_options():
+    body = request.get_json()
+    if not isinstance(body, dict) or body.get("encoder") not in ("auto", "cpu"):
+        return "Ongeldige videoinstelling.", 400
+    lib.put("encoder", body["encoder"])
+    lib.log("Intel Quick Sync met CPU-terugval" if body["encoder"] == "auto"
+            else "Conversie via CPU ingesteld", "Video")
     return "", 204
 
 
@@ -152,6 +202,9 @@ def execute(kind, end):
         if kind == "Diagnose":
             media.diagnose()
             return
+        if kind == "Videotest":
+            media.test_video()
+            return
         lib.log(f"{kind} gestart tot {datetime.fromtimestamp(end):%H:%M}.")
         cmd = [sys.executable, "-u", str(Path(__file__).with_name("worker.py")), str(end)]
         with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as proc:
@@ -177,11 +230,12 @@ def launch(kind, end=None):
 
 @app.post("/api/start/<kind>")
 def manual(kind):
-    if kind not in ("diagnose", "sync"):
+    tasks = {"diagnose": "Diagnose", "sync": "Handmatige synchronisatie", "video": "Videotest"}
+    if kind not in tasks:
         abort(404)
     if kind == "sync" and not (lib.CONFIG / "ftp.json").exists():
         return "Vul eerst de FTP-pincode in bij Instellingen.", 400
-    if not launch("Diagnose" if kind == "diagnose" else "Handmatige synchronisatie", time.time() + 3600):
+    if not launch(tasks[kind], time.time() + 3600):
         return "Er loopt al een taak.", 409
     return "", 202
 
@@ -212,15 +266,14 @@ def loop(video=False):
 
 
 if __name__ == "__main__":
-    if BIND.is_unspecified or BIND.is_multicast or not BIND.is_private:
+    if not any(BIND in network for network in LAN):
         sys.exit("WEB_BIND vereist een specifiek intern IPv4-adres.")
-    if not BIND.is_loopback and IPv4Address(GATEWAY).is_loopback:
-        sys.exit("Gebruik een expliciete TRUSTED_PROXY voor een externe proxy.")
-    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]*[a-z0-9]", DOMAIN) or not 1024 <= PORT <= 65535:
-        sys.exit("Ongeldige WEB_HOSTNAME of WEB_PORT.")
+    if not 1024 <= PORT <= 65535:
+        sys.exit("Ongeldige WEB_PORT.")
     if not humax.HOST or IPv4Address(humax.HOST).is_unspecified:
         sys.exit("Stel HUMAX_HOST in op het IPv4-adres van de tuner.")
     os.umask(0o077)
+    init_login()
     lib.init()
     lib.index()
     lib.log("Humax gestart.", "Systeem")

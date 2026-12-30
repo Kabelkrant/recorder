@@ -6,21 +6,13 @@ services:
     init: true
     stop_grace_period: 30s
     environment:
-      # Vervang dit voorbeeldadres door het IPv4-adres van je Humax.
-      HUMAX_HOST: "192.0.2.10"
-      TZ: "Europe/Amsterdam"
-      # Standaard: een HTTPS-proxy met login op dezelfde host.
-      WEB_HOSTNAME: "recorder.example.org"
-      WEB_BIND: "127.0.0.1"
+      HUMAX_HOST: "192.168.1.50"  # IP van de Humax
+      WEB_BIND: "192.168.1.20"    # LAN-IP van de Docker-server
       WEB_PORT: "8045"
-      TRUSTED_PROXY: "127.0.0.1"
+      TZ: "Europe/Amsterdam"
     volumes:
       - ./data:/data
       - ./config:/config
-    # Optioneel: verwijder onderstaande drie commentaartekens voor Intel Quick Sync.
-    # devices:
-    #   - /dev/dri/renderD128:/dev/dri/renderD128
-    #   - /dev/dri/card0:/dev/dri/card0
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777
