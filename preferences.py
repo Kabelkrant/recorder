@@ -11,6 +11,7 @@ LAN = tuple(map(IPv4Network, ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192
 NAMES = {
     "host": "HUMAX_HOST", "ftpPort": "HUMAX_PORT", "pin": "HUMAX_PIN",
     "activeIp": "FTP_ACTIVE_IP",
+    "layout": "FOLDER_LAYOUT",
     "bind": "WEB_BIND", "port": "WEB_PORT", "access": "WEB_ACCESS_CODE",
     "timezone": "TZ", "windows": "SYNC_WINDOWS", "minutes": "MANUAL_SYNC_MINUTES",
     "cleanup": "AUTO_DELETE", "days": "RETENTION_DAYS", "encoder": "QUICK_SYNC",
@@ -19,6 +20,7 @@ DEFAULTS = {
     "host": "", "ftpPort": 21, "activeIp": "", "bind": "auto", "port": 8045,
     "timezone": "Europe/Amsterdam", "windows": [["01:00", "02:00"]],
     "minutes": 60, "cleanup": False, "days": 7, "encoder": "cpu",
+    "layout": "YYYY-MM-DD",
 }
 RANGES = {"ftpPort": (1, 65535), "port": (1024, 65535), "days": (1, 3650), "minutes": (2, 1440)}
 SECRETS = {"access", "pin"}
@@ -52,6 +54,8 @@ def validate(key, value):
     if key == "cleanup" and type(value) is bool:
         return
     if isinstance(value, str):
+        if key == "layout" and value in ("YYYY-MM-DD", "YYYY/MM/DD", "YYYY-MM", "flat", "legacy"):
+            return
         if (key == "activeIp" and not value) or (key == "bind" and value == "auto"):
             return
         if key == "encoder" and value in ("cpu", "auto"):

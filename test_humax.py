@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import humax as h
+import sidecar as sc
 
 
 class Fake:
@@ -34,18 +35,19 @@ class Tests(unittest.TestCase):
         self.root = Path(temp.name)
         self.ftp = Fake()
         self.source = next(iter(self.ftp.files))
-        self.target = self.root / "2026-12/30 Woensdag/Serie/Film.ts"
+        self.target = self.root / "2026-12-30/Film.ts"
         self.now = datetime(2026, 12, 31, 1, 1)
 
-    def run_sync(self, first=None):
+    def run_sync(self, first=None, layout="YYYY-MM-DD"):
         files = self.ftp.files
         with patch.object(h, "connect", return_value=contextlib.nullcontext(self.ftp)):
             return h.sync(None, self.root, files if first is None else first,
-                          files, self.now, h.time.time() + 3600)
+                          files, self.now, h.time.time() + 3600, layout)
 
     def test_date(self):
         date = h.recorded(Path("Voorbeeld_20261230_2044.ts"))
-        self.assertEqual(str(h.folder(date)), "2026-12/30 Woensdag")
+        self.assertEqual(str(h.folder(date)), "2026-12-30")
+        self.assertEqual(str(h.folder(date, "legacy")), "2026-12/30 Woensdag")
         self.assertIsNone(h.recorded(Path("Film_20260229_2044.ts")))
 
     def test_repeat_and_later_growth(self):
@@ -58,6 +60,57 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.run_sync(), 0)
         self.assertEqual(self.target.read_bytes(), b"abcde")
         self.assertEqual(len(list(self.root.rglob("*.ts"))), 1)
+
+    def test_recorded_day_and_layouts(self):
+        source = Path("Map/Seizoen/Serie.1_20261222_2044.ts")
+        self.ftp.files = {source: (3, "Dec", "22", "20:44")}
+        for layout, directory in [("YYYY-MM-DD", "2026-12-22"), ("YYYY/MM/DD", "2026/12/22"),
+                                  ("YYYY-MM", "2026-12"), ("flat", ""),
+                                  ("legacy", "2026-12/22 Dinsdag/Map/Seizoen")]:
+            with self.subTest(layout=layout):
+                self.assertEqual(self.run_sync(layout=layout), 0)
+                target = self.root / directory / source.name
+                self.assertEqual(target.read_bytes(), self.ftp.payload)
+                self.assertEqual(sc.read(target)["source"]["path"], str(source))
+                self.assertFalse((self.root / ".humax.json").exists())
+                target.unlink()
+                target.with_suffix(".json").unlink()
+        self.assertEqual(self.ftp.calls, 5)
+
+    def test_move_then_delete_and_redownload(self):
+        self.ftp.files[self.source.with_suffix(".nts")] = (3, "Dec", "30", "19:44")
+        self.run_sync()
+        relocated = self.root / "Archief" / "Andere.naam.ts"
+        relocated.parent.mkdir()
+        for ext in (".ts", ".nts", ".json"):
+            self.target.with_suffix(ext).rename(relocated.with_suffix(ext))
+        self.assertEqual(self.run_sync(layout="YYYY/MM/DD"), 0)
+        self.assertEqual(self.ftp.calls, 2)
+        relocated.with_suffix(".nts").unlink()
+        self.run_sync()
+        self.assertEqual(relocated.with_suffix(".nts").read_bytes(), self.ftp.payload)
+        self.assertEqual(self.ftp.calls, 3)
+        for ext in (".ts", ".nts", ".json"):
+            relocated.with_suffix(ext).unlink()
+        self.run_sync()
+        self.assertTrue(self.target.exists())
+        self.assertEqual(self.ftp.calls, 5)
+
+    def test_colliding_filenames(self):
+        self.ftp.files[Path("Andere/Film.ts")] = self.ftp.files[self.source]
+        self.run_sync()
+        self.run_sync()
+        self.assertEqual(self.ftp.calls, 2)
+        self.assertEqual(set(sc.managed(self.root)), {"Serie/Film.ts","Andere/Film.ts"})
+        self.assertEqual({p.name for p in self.root.rglob("*.ts")}, {"Film.ts", "Film_2.ts"})
+
+    def test_unrelated_json(self):
+        self.target.parent.mkdir()
+        metadata = self.target.with_suffix(".json")
+        metadata.write_text('{"title":"Eigen gegevens"}')
+        self.assertEqual(self.run_sync(), 1)
+        self.assertEqual(self.ftp.calls, 0)
+        self.assertEqual(metadata.read_text(), '{"title":"Eigen gegevens"}')
 
     def test_unstable(self):
         self.run_sync({})
@@ -152,7 +205,7 @@ class Tests(unittest.TestCase):
 
     def test_symlink_escape(self):
         with tempfile.TemporaryDirectory() as external:
-            (self.root / "2026-12").symlink_to(external)
+            (self.root / "2026-12-30").symlink_to(external)
             with self.assertRaises(ValueError):
                 self.run_sync()
             self.assertEqual(list(Path(external).iterdir()), [])

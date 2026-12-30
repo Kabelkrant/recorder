@@ -17,12 +17,15 @@ import signal
 import socket
 import sys
 import time
+import tempfile
+
+import sidecar as sc
 
 HOST = os.environ.get("HUMAX_HOST", "")
 ROOT = "/media/My Video"
 CONFIG = Path.home() / ".config" / "humax-sync" / "ftp.json"
 DAYS = "Maandag Dinsdag Woensdag Donderdag Vrijdag Zaterdag Zondag".split()
-EXTENSIONS = {".ts", ".nts", ".hmt", ".thm"}
+EXTENSIONS = sc.ORIGINALS
 DATA_PORTS = range(51000, 51004)
 _ports = cycle(DATA_PORTS)
 
@@ -140,8 +143,13 @@ def recorded(path):
     return None
 
 
-def folder(day):
-    return Path(day.strftime("%Y-%m")) / (day.strftime("%d ") + DAYS[day.weekday()])
+def folder(day, layout="YYYY-MM-DD"):
+    if layout == "legacy":
+        return Path(day.strftime("%Y-%m")) / (day.strftime("%d ") + DAYS[day.weekday()])
+    if layout == "flat":
+        return Path()
+    pattern = {"YYYY-MM-DD": "%Y-%m-%d", "YYYY/MM/DD": "%Y/%m/%d", "YYYY-MM": "%Y-%m"}
+    return Path(day.strftime(pattern[layout]))
 
 
 def group(files, key):
@@ -156,29 +164,20 @@ def unchanged(previous, current):
     )
 
 
-def save(path, state):
-    temp = path.with_suffix(".tmp")
-    with temp.open("w") as stream:
-        json.dump(state, stream)
-        stream.flush()
-        os.fsync(stream.fileno())
-    temp.replace(path)
-
-
 class Changed(Exception):
     pass
 
 
-def download(ftp, path, expected, target):
+def download(ftp, path, expected, target, commit=None):
     size = expected[path][0]
     target.parent.mkdir(parents=True, exist_ok=True)
-    temp = target.parent / ("." + target.name + ".humax-part")
-    temp.unlink(missing_ok=True)
     if shutil.disk_usage(target.parent).free < size + 256 * 1024**2:
         raise OSError("Onvoldoende vrije ruimte")
     start = time.monotonic()
-    try:
-        with temp.open("xb") as stream:
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".recorder-", suffix=".humax-part",
+                                     delete=False) as stream:
+        temp = Path(stream.name)
+        try:
             def receive(data):
                 if stream.tell() + len(data) > size:
                     raise Changed()
@@ -189,41 +188,100 @@ def download(ftp, path, expected, target):
                 raise Changed()
             stream.flush()
             os.fsync(stream.fileno())
-        current, _ = listing(ftp)
-        actual = {path.parent / name: info for name, info in current.items()}
-        if group(actual, path.with_suffix("")) != expected:
+            current, _ = listing(ftp)
+            actual = {path.parent / name: info for name, info in current.items()}
+            if group(actual, path.with_suffix("")) != expected:
+                raise Changed()
+            if commit:
+                commit(temp)
+            else:
+                temp.replace(target)
+            return size / max(0.001, time.monotonic() - start)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def destination(dest, known, source, day, layout):
+    if str(source) in known:
+        return known[str(source)]
+    directory = dest / folder(day, layout)
+    if layout == "legacy":
+        directory /= source.parent
+    for i in range(1, 1001):
+        name = source.stem if i == 1 else f"{source.stem}_{i}"
+        movie = sc.safe(dest, directory / (name + ".ts"))
+        try:
+            meta = sc.read(movie)
+        except ValueError:
+            return None
+        if not meta or not meta["source"] or meta["source"]["path"] == str(source):
+            return movie
+        # Twee Humax-mappen kunnen een opname met dezelfde naam bevatten.
+    return None
+
+
+def publish(dest, movie, video, path, expected, temp, stamp, identity, date):
+    ext = path.suffix.lower()
+    with sc.locked(dest):
+        target = sc.safe(dest, movie if ext == ".ts" else movie.with_suffix(ext))
+        meta = sc.read(movie)
+        if (sc.stamp(target) != stamp or (meta and meta["id"]) != identity
+                or (meta and (not meta["source"] or meta["source"]["path"] != str(video)))):
+            raise Changed()
+        if ext != ".ts" and not sc.owned(movie, meta, ".ts"):
             raise Changed()
         temp.replace(target)
-        return size / max(0.001, time.monotonic() - start)
-    finally:
-        temp.unlink(missing_ok=True)
+        if not meta:
+            meta = sc.new(movie, date)
+            meta["source"] = {"path": str(video), "files": {}}
+        meta["source"]["files"][ext] = list(expected[path])
+        meta["source"]["synced"] = datetime.now().isoformat(timespec="seconds")
+        meta["local"][ext] = sc.stamp(target)
+        if ext == ".ts":
+            meta.update(proxy="wachtrij", codec=None, duration=None)
+        sc.write(movie, meta)
+        return meta["id"]
 
 
-def sync(config, dest, first, second, now, end):
-    statefile = dest / ".humax.json"
-    state = json.loads(statefile.read_text()) if statefile.exists() else {}
+def sync(config, dest, first, second, now, end, layout="YYYY-MM-DD"):
+    known = sc.managed(dest)
     videos = [p for p in second if p.suffix.lower() == ".ts"]
     speed = None
     failures = copied = skipped = delayed = 0
     for video in sorted(videos, key=lambda p: recorded(p) or now, reverse=True):
         key = video.with_suffix("")
         expected = group(second, key)
+        if (video.name.startswith(".") or len({p.suffix.lower() for p in expected}) != len(expected)
+                or (layout == "legacy" and any(p.startswith((".", "#", "@")) for p in video.parent.parts))):
+            print("Verborgen of dubbelzinnige naam, overgeslagen:", video)
+            failures += 1
+            continue
         if group(first, key) != expected or not second[video][0]:
             print("Gewijzigd of leeg, volgende nacht opnieuw:", video)
             delayed += 1
             continue
-        day = (recorded(video) or (now - timedelta(days=1))).date()
-        entry = state.setdefault(str(key), {"day": day.isoformat(), "files": {}})
-        directory = dest / folder(datetime.strptime(entry["day"], "%Y-%m-%d")) / video.parent
+        date = recorded(video) or (now - timedelta(days=1))
+        movie = destination(dest, known, video, date, layout)
+        if movie is None:
+            print("Dubbele bron of metadataconflict:", video)
+            failures += 1
+            continue
+        meta = sc.read(movie)
+        identity = meta and meta["id"]
+        if meta and (not meta["source"] or meta["source"]["path"] != str(video)):
+            print("Lokale opname behouden:", movie)
+            failures += 1
+            continue
+        files = meta["source"]["files"] if meta else {}
         pending = []
         for path in sorted(expected, key=lambda p: p != video):
-            target = directory / path.name
-            if dest.resolve() not in target.resolve().parents or target.is_symlink():
-                raise ValueError("Onveilig doelpad")
-            previous = entry["files"].get(path.name)
+            ext = path.suffix.lower()
+            target = sc.safe(dest, movie if path == video else movie.with_suffix(ext))
+            previous = files.get(ext)
+            stamp = sc.stamp(target)
             size = expected[path][0]
-            if target.exists():
-                if previous is None or target.stat().st_size != previous[0] or size < previous[0]:
+            if stamp:
+                if previous is None or not sc.owned(movie, meta, ext) or size < previous[0]:
                     print("Lokaal conflict; bestand behouden:", target)
                     failures += 1
                     pending = []
@@ -231,25 +289,26 @@ def sync(config, dest, first, second, now, end):
                 if unchanged(previous, expected[path]):
                     skipped += 1
                     continue
-            pending.append((path, target))
+            pending.append((path, target, stamp))
         if not pending:
             continue
-        if speed and sum(expected[p][0] for p, _ in pending) / speed * 1.1 > end - time.time():
+        if speed and sum(expected[p][0] for p, _, _ in pending) / speed * 1.1 > end - time.time():
             print("Te weinig tijd, volgende nacht opnieuw:", video)
             delayed += 1
             continue
-        save(statefile, state)
         try:
             with connect(config) as ftp:
                 enter(ftp, video.parent)
-                for path, target in pending:
+                for path, target, stamp in pending:
+                    def commit(temp):
+                        nonlocal identity
+                        identity = publish(dest, movie, video, path, expected, temp, stamp, identity, date)
+
                     print("Kopieer:", target, flush=True)
-                    rate = download(ftp, path, expected, target)
+                    rate = download(ftp, path, expected, target, commit)
                     if path == video:
                         speed = rate
                         print("Snelheid: %.2f MB/s" % (rate / 1e6))
-                    entry["files"][path.name] = list(expected[path])
-                    save(statefile, state)
                     copied += 1
         except Changed:
             print("Gewijzigd of onvolledig, uitgesteld:", video)
@@ -302,7 +361,8 @@ def main():
         with connect(args.config) as ftp:
             second = scan(ftp)
         if args.sync:
-            return sync(args.config, args.doel, first, second, now, end)
+            return sync(args.config, args.doel, first, second, now, end,
+                        os.environ.get("FOLDER_LAYOUT", "YYYY-MM-DD"))
         for path in sorted(first.keys() | second.keys()):
             if path.suffix.lower() == ".ts":
                 date = recorded(path)

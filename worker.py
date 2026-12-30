@@ -34,8 +34,7 @@ def run(end):
         with humax.connect(config) as ftp:
             second = humax.scan(ftp)
         lib.observe(first, second)
-        result = humax.sync(config, lib.DATA, first, second, now, end)
-        lib.index()
+        result = humax.sync(config, lib.DATA, first, second, now, end, lib.options()["layout"])
         if not result and first == second and second:
             # Voorkom dat de wekker een lokale opruiming halverwege afbreekt.
             signal.setitimer(signal.ITIMER_REAL, 0)

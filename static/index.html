@@ -22,7 +22,9 @@
 <main>
   <div class="status"><span id="activity"></span><span id="disk"></span></div>
   <section id="library">
-    <h1>Opnames <small id="count"></small></h1>
+    <div class="line"><h1>Opnames <small id="count"></small></h1>
+      <button id="scan">Bibliotheek opnieuw scannen</button>
+    </div>
     <div class="tools">
       <label class="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="search" placeholder="Zoek een opname…" aria-label="Zoek een opname"></label>
       <select id="filter" aria-label="Filter">
@@ -78,6 +80,19 @@
             <button type="button" id="add">+ Tijdvak toevoegen</button>
           </fieldset>
           <label>Handmatige synchronisatie (minuten) <small data-source="minutes"></small><input id="minutes" type="number" min="2" max="1440" required></label>
+        </article>
+        <article>
+          <h2>Opslag</h2>
+          <label>Mapstructuur <small data-source="layout"></small>
+            <select id="layout">
+              <option value="YYYY-MM-DD">Datum · 2026-12-30/</option>
+              <option value="YYYY/MM/DD">Jaar, maand en dag · 2026/12/30/</option>
+              <option value="YYYY-MM">Maand · 2026-12/</option>
+              <option value="flat">Zonder submappen</option>
+              <option value="legacy">Oude indeling · 2026-12/30 Woensdag/</option>
+            </select>
+          </label>
+          <p>Geldt voor nieuwe downloads. De MP4, JPG en JSON staan naast de opname. Verplaats of hernoem alle bijbehorende bestanden samen.</p>
         </article>
         <article>
           <h2>Bewaarbeleid</h2>

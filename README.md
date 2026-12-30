@@ -8,6 +8,7 @@ maakt automatisch een lichte MP4-versie voor de browser.
 
 - [Installatie, beveiliging en updates](INSTALLATIE.md)
 - [Alle omgevingsvariabelen en voorrang](#instellingen)
+- [Mapstructuur en bijbestanden](#mapstructuur-en-bijbestanden)
 - [Extra beveiliging](INSTALLATIE.md#extra-beveiliging) · [Logrotatie](INSTALLATIE.md#logrotatie)
 - [Docker Compose voor CPU](docker-compose.yml) · [Docker Compose voor Intel Quick Sync](docker-compose.qsv.yml)
 - [Alternatief met hostnetwerk](docker-compose.host.yml)
@@ -123,6 +124,45 @@ ontoegankelijk is of de hardware-encoding mislukt, neemt de CPU het over.
 Het logboek vermeldt de gebruikte encoder. Bestaande MP4’s blijven behouden.
 Decoderen, schalen en de-interlacing gebeuren op de CPU.
 
+## Mapstructuur en bijbestanden
+
+Recorder maakt standaard één map per opnamedatum. Ook een opname uit een
+submap op de Humax komt direct in die dagmap. Voorbeeld:
+
+```text
+data/2026-12-30/
+  Journaal_20261230_2000.ts     Origineel
+  Journaal_20261230_2000.hmt    Humax-metadata, indien aanwezig
+  Journaal_20261230_2000.nts    Humax-index, indien aanwezig
+  Journaal_20261230_2000.thm    Humax-miniatuur, indien aanwezig
+  Journaal_20261230_2000.mp4    360p-video
+  Journaal_20261230_2000.jpg    Miniatuur voor de webinterface
+  Journaal_20261230_2000.json   Metadata, bron, vergrendeling en conversiestatus
+```
+
+Kies **Instellingen → Algemeen → Opslag → Mapstructuur** of stel
+`FOLDER_LAYOUT` in onder `environment:`. Alleen nieuwe downloads volgen de
+gekozen indeling. Recorder gebruikt de datum in de bestandsnaam of, als
+die ontbreekt, de dag vóór de eerste download.
+
+| `FOLDER_LAYOUT` | Map onder `/data` |
+|---|---|
+| `YYYY-MM-DD` (standaard) | `2026-12-30/` |
+| `YYYY/MM/DD` | `2026/12/30/` |
+| `YYYY-MM` | `2026-12/` |
+| `flat` | Direct in `/data` |
+| `legacy` | `2026-12/30 Woensdag/` met eventuele Humax-submappen |
+
+Verplaats of hernoem alle bestanden met dezelfde basisnaam samen. Het
+oorspronkelijke Humax-pad blijft in de JSON staan. Bij gelijke namen uit
+verschillende Humax-mappen krijgt de volgende opname een volgnummer.
+**Verwijder je een volledige set lokaal terwijl de opname nog op de Humax
+staat, dan downloadt Recorder haar bij de volgende synchronisatie opnieuw.**
+
+Recorder leest de bibliotheek bij het starten, ongeveer elke minuut en
+na een synchronisatie. **Bibliotheek opnieuw scannen** leest alleen lokale
+bestanden. Zie [bestandsbeheer en herstel](INSTALLATIE.md#5-bewaren-en-herstellen).
+
 ## Instellingen
 
 De volgende instellingen zijn zowel
@@ -143,6 +183,7 @@ of de standaard. Een gewone herstart leest geen gewijzigd Compose-bestand.
 | `HUMAX_PIN` / `HUMAX_PIN_FILE` | Niet ingesteld | Vier cijfers of het pad naar een bestand met de pincode. |
 | `TZ` | `Europe/Amsterdam` | IANA-tijdzone voor planning en logboek, bijvoorbeeld `Europe/Brussels`. |
 | `SYNC_WINDOWS` | `01:00-02:00` | Maximaal 24 niet-overlappende tijdvakken binnen één dag, gescheiden door komma’s. `off` schakelt de planning uit. |
+| `FOLDER_LAYOUT` | `YYYY-MM-DD` | [Mapstructuur voor nieuwe downloads](#mapstructuur-en-bijbestanden): `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY-MM`, `flat` of `legacy`. |
 | `MANUAL_SYNC_MINUTES` | `60` | Maximale duur van een handmatige synchronisatie, 2–1440 minuten. |
 | `AUTO_DELETE` | `false` | `true` of `false`. Verwijder lokale, onvergrendelde opnames nadat de bron lang genoeg ontbreekt en twee controles dat bevestigen. |
 | `RETENTION_DAYS` | `7` | Bewaartermijn na de eerste bevestigde afwezigheid, 1–3650 dagen van 24 uur. |

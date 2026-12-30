@@ -72,6 +72,8 @@ article p{margin:7px 0 18px}
 #settings input:disabled,#settings button:disabled{opacity:.6;cursor:not-allowed}
 #settings .check{flex-wrap:wrap}
 #settings form{min-width:0}
+#layout{display:block;width:100%;margin-top:7px}
+#library>.line{flex-wrap:wrap}
 .check{margin-top:14px}
 .check input{accent-color:var(--mint);width:18px;min-height:18px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--mint)}

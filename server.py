@@ -17,6 +17,7 @@ from flask import Flask, abort, jsonify, request, send_file, session
 from waitress import serve
 
 import humax
+import sidecar as sc
 import library as lib
 import media
 import preferences as pref
@@ -97,10 +98,7 @@ def home():
 
 @app.get("/api")
 def overview():
-    with lib.db() as c:
-        items = [dict(r) for r in c.execute("""SELECT id,title,recorded,size,locked,missing,
-                 source IS NOT NULL AS managed,proxy,codec,duration FROM items
-                 WHERE proxy!='offline' ORDER BY recorded DESC""")]
+    items = lib.overview()
     stored = lib.local_options()
     opts = lib.options(stored)
     pin_set = "pin" in pref.LOCKS or (lib.CONFIG / "ftp.json").is_file()
@@ -118,8 +116,7 @@ def overview():
 
 @app.get("/api/events")
 def events():
-    with lib.db() as c:
-        return jsonify([dict(r) for r in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 2000")])
+    return jsonify(lib.events())
 
 
 def changes(allowed):
@@ -158,7 +155,7 @@ def save_private(name, content):
 @app.post("/api/options")
 def settings():
     body = changes({"host", "ftpPort", "pin", "activeIp", "minutes", "timezone", "windows", "days", "cleanup",
-                    "bind", "port"})
+                    "bind", "port", "layout"})
     if not busy.acquire(False):
         return "Wacht tot de huidige taak klaar is.", 409
     try:
@@ -212,46 +209,41 @@ def video_options():
     return "", 204
 
 
-@app.post("/api/items/<int:number>/<action>")
+@app.post("/api/items/<number>/<action>")
 def change(number, action):
-    with lib.db() as c:
-        c.execute("BEGIN IMMEDIATE")
-        row = c.execute("SELECT * FROM items WHERE id=?", (number,)).fetchone()
-        if not row:
-            abort(404)
-        if action in ("lock", "unlock"):
-            c.execute("UPDATE items SET locked=? WHERE id=?", (action == "lock", number))
-        elif action == "retry":
-            c.execute("UPDATE items SET proxy='wachtrij' WHERE id=? AND proxy='fout'", (number,))
-        else:
-            abort(404)
+    try:
+        lib.change(number, action)
+    except (KeyError, ValueError, FileNotFoundError):
+        abort(404)
     return "", 204
 
 
-@app.get("/media/<int:number>/<kind>")
+@app.get("/media/<number>/<kind>")
 def stream(number, kind):
-    with lib.db() as c:
-        row = c.execute("SELECT * FROM items WHERE id=?", (number,)).fetchone()
-    if not row:
+    try:
+        original, row = lib.current(number)
+        if kind == "original":
+            path, mime = original, "video/mp2t"
+        elif kind in ("proxy", "play", "poster") and row["proxy"] == "klaar":
+            ext, mime = (".jpg", "image/jpeg") if kind == "poster" else (".mp4", "video/mp4")
+            if not sc.owned(original, row, ext):
+                abort(404)
+            path = original.with_suffix(ext)
+        else:
+            abort(404)
+        return send_file(path, mimetype=mime, download_name=path.name, conditional=True,
+                         as_attachment=kind in ("original", "proxy"))
+    except (KeyError, ValueError, FileNotFoundError):
         abort(404)
-    original = lib.safe(lib.DATA, row["path"])
-    if kind == "original":
-        path, mime, filename = original, "video/mp2t", original.name
-    elif row["proxy"] == "klaar" and kind in ("proxy", "play"):
-        path, mime, filename = lib.proxy(row), "video/mp4", original.stem + ".360p.mp4"
-    elif row["proxy"] == "klaar" and kind == "poster":
-        path, mime, filename = lib.proxy(row, "jpg"), "image/jpeg", "poster.jpg"
-    else:
-        abort(404)
-    if not path.is_file():
-        abort(404)
-    return send_file(path, mimetype=mime, download_name=filename, conditional=True,
-                     as_attachment=kind in ("original", "proxy"))
 
 
 def execute(kind, end):
     global activity
     try:
+        if kind == "Bibliotheek scannen":
+            count = lib.index()
+            lib.log(f"Bibliotheek gescand: {count} opnames.", "Systeem")
+            return
         if kind == "Diagnose":
             media.diagnose()
             return
@@ -283,7 +275,8 @@ def launch(kind, end=None):
 
 @app.post("/api/start/<kind>")
 def manual(kind):
-    tasks = {"diagnose": "Diagnose", "sync": "Handmatige synchronisatie", "video": "Videotest"}
+    tasks = {"diagnose": "Diagnose", "sync": "Handmatige synchronisatie", "video": "Videotest",
+             "scan": "Bibliotheek scannen"}
     if kind not in tasks:
         abort(404)
     opts = lib.options()
@@ -308,6 +301,7 @@ def schedule(now):
 
 
 def loop(video=False):
+    next_scan = time.monotonic() + 60
     while True:
         try:
             if video:
@@ -315,6 +309,12 @@ def loop(video=False):
                     continue
             else:
                 schedule(datetime.now())
+                if time.monotonic() >= next_scan and busy.acquire(False):
+                    try:
+                        lib.index()
+                    finally:
+                        next_scan = time.monotonic() + 60
+                        busy.release()
         except Exception as exc:
             print("Achtergrondtaak:", type(exc).__name__, flush=True)
         time.sleep(10)

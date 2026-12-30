@@ -32,6 +32,9 @@ if __name__ == "__main__":
             page.goto(test.address)
             page.fill("#code", (lib.CONFIG / "toegangscode.txt").read_text().strip())
             page.click("form button")
+            with page.expect_response("**/api/start/scan") as scan:
+                page.click("#scan")
+            assert scan.value.status == 202
             page.click(".lock")
             page.wait_for_selector(".locked")
             page.click(".preview")
@@ -45,14 +48,18 @@ if __name__ == "__main__":
             page.click("text=Instellingen")
             assert page.locator("#ftpPort").is_disabled()
             assert page.locator("#ftpPort").input_value() == "2121"
+            assert page.locator("#layout").input_value() == "YYYY-MM-DD"
+            page.select_option("#layout", "YYYY/MM/DD")
             page.fill("#minutes", "45")
             page.fill("#days", "20")
             page.click("#add")
             page.locator(".slot input").nth(2).fill("15:00")
             page.locator(".slot input").nth(3).fill("16:00")
-            page.click("text=Wijzigingen opslaan")
+            with page.expect_response("**/api/options"):
+                page.click("text=Wijzigingen opslaan")
             page.wait_for_selector("#toast")
             assert len(lib.options()["windows"]) == 2
+            assert lib.options()["layout"] == "YYYY/MM/DD"
             assert lib.options()["minutes"] == 45 and lib.options()["days"] == 20
             page.click("#serverTab")
             assert page.locator("#bind").is_disabled()

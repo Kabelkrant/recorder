@@ -22,7 +22,8 @@ Gebruik `docker-compose.yml` voor CPU of `docker-compose.qsv.yml` voor Intel
 Quick Sync. Beide gebruiken het standaard bridge-netwerk van Compose.
 `docker-compose.host.yml` is een zelfstandig alternatief. Sla het gekozen
 bestand op als `docker-compose.yml`. In `data` staan de originele opnames
-en in `config` de instellingen, toegangscode, proxyvideo’s en database.
+met alle bijbestanden. In `config` staan instellingen, toegangscodes,
+diagnoseresultaten en het logboek.
 
 ### Zelf bouwen vanaf main
 
@@ -42,8 +43,8 @@ Bij een ander volume of een andere gedeelde map pas je de paden aan.
 | Pad | Doel |
 |---|---|
 | `/volume1/docker/recorder` | Projectmap met `docker-compose.yml` |
-| `/volume1/docker/recorder/config` | Privémap met instellingen, pincode, SQLite-database, logboek, vergrendelingen en proxy's |
-| `/volume1/docker/recorder/data` | Originele opnames, Humax-bijbestanden en `.humax.json` |
+| `/volume1/docker/recorder/config` | Privémap met instellingen, inloggegevens en logboek |
+| `/volume1/docker/recorder/data` | Originele opnames, Humax-bijbestanden, MP4, JPG en JSON per opname |
 
 Maak `config` als gewone gebruiker aan (geen root). De container
 neemt bij de start de eigenaar en groep van deze map over. Geef deze
@@ -56,7 +57,7 @@ Gebruik je een gepubliceerd image? Plaats het Compose-bestand uit de
 [release](https://github.com/Kabelkrant/recorder/releases) in de projectmap.
 Voor een bestaande opnamemap kun je `./data`
 vervangen door een absoluut NAS-pad. Behoud het gedeelte `:/data`. Schakel
-een eerdere Humax-taak uit. Bewaar `.humax.json` bij de opnames.
+een eerdere Humax-taak uit. Lees bij een upgrade eerst [de migratiestappen](#oude-ontwikkelversie).
 
 ## 2. Instellen en starten
 
@@ -182,7 +183,7 @@ Als die de loggrootte niet beperken, kun je dit blok toevoegen onder
 ```
 
 Docker bewaart dan maximaal drie logbestanden van ongeveer 5 MiB per stuk.
-Het logboek in de webinterface blijft apart in de database staan.
+Het logboek in de webinterface staat apart in `config/events.json` (laatste 2.000 regels).
 
 ## 3. Lokale HTTP-toegang
 
@@ -244,6 +245,32 @@ dan hostnetwerk. Geen poort hoeft vanaf internet bereikbaar te zijn.
 
 ## 5. Bewaren en herstellen
 
+### Bestandsbeheer
+
+De standaardmap is `/data/2026-12-30/` voor opnames van 30 december 2026.
+Kies een andere [mapstructuur](README.md#mapstructuur-en-bijbestanden) via
+**Instellingen → Algemeen → Opslag** of bijvoorbeeld `FOLDER_LAYOUT: "YYYY/MM/DD"`
+onder `environment:`. Bestaande opnames blijven staan.
+
+- Verplaats of hernoem een volledige set binnen `/data`, met behoud van
+  extensies en wijzigingstijden. Stop Recorder bij grote verplaatsingen of
+  als je via een ander bestandssysteem kopieert. Bewerk geen bestanden
+  tijdens synchronisatie of conversie.
+- Recorder herkent ook lokale `.ts`-bestanden. De knop **Bibliotheek opnieuw
+  scannen** werkt zonder tuner. Verborgen mappen en NAS-systeemmappen die
+  beginnen met `.`, `#` of `@` worden overgeslagen.
+- Een ontbrekende `.jpg` of `.mp4` wordt opnieuw gemaakt. De `.json`
+  bevat onder meer het slot en de bronkoppeling: bewaar dit bestand in je back-up.
+  Zonder JSON wordt de opname lokaal geïmporteerd en beschermd tegen opschoning.
+  Onbekende MP4- en JPG-bestanden worden niet overschreven. Verplaats ze bij
+  een conflict eerst naar een veilige map en probeer de conversie opnieuw.
+  Bij beschadigde JSON slaat Recorder de set over en meldt dit in het logboek.
+- Verwijder je alle bijbehorende bestanden, dan verdwijnt de opname uit de
+  bibliotheek. Staat ze nog op de Humax, dan wordt ze opnieuw opgehaald
+  bij de volgende synchronisatie. Recorder houdt geen verwijderlijst bij.
+
+### Automatisch opruimen
+
 Automatisch verwijderen staat standaard **uit**. Vergrendel eerst de
 opnames die je wilt bewaren. Schakel daarna desgewenst automatisch verwijderen
 in. De termijn begint bij de eerste bevestigde afwezigheid, ook wanneer
@@ -258,14 +285,23 @@ De verwijdering geldt voor de beheerde `.ts`, bijbestanden, miniatuur en
 proxy op de NAS en is definitief. Het slot beschermt tegen deze automatische
 verwijdering. Ontgrendelen kan bij de volgende controle direct tot opruimen
 leiden als de termijn al voorbij is. Losse lokale `.ts`-bestanden zonder
-overeenkomstige registratie in `.humax.json` worden nooit automatisch gewist.
+geldige bronregistratie in de bijbehorende JSON worden nooit automatisch gewist.
 Op de tuner wordt uitsluitend gelezen.
 
-Maak vóór ingebruikname en upgrades een back-up van beide persistente
-mappen. Stop het project voor een consistente kopie van SQLite. De map
-`config/proxies` kan opnieuw worden opgebouwd; de database bevat ook de
-sloten en het logboek (laatste 2.000 regels). Herstel database en opnames
-als samenhangende set.
+### Oude ontwikkelversie
+
+Stop de oude container en maak een back-up van `data` en `config`. Behoud
+dezelfde volumepaden. Bij de eerste start zonder `config/settings.json`
+leest Recorder indien aanwezig de oude `config/humax.sqlite` en
+`data/.humax.json`. Instellingen, logboek en vergrendelingen worden
+overgenomen voor zover de bestanden nog overeenkomen. Bewaartermijnen
+beginnen opnieuw. Controleer de sloten en houd automatisch verwijderen
+uit tijdens de overgang.
+
+De oorspronkelijke bestanden en `config/proxies` blijven staan voor herstel.
+Reserveer ruimte voor nieuwe MP4's en JPG's naast de opnames. De nieuwe
+versie gebruikt een index in het geheugen en heeft na import geen centrale
+opnamedatabase meer nodig. Herstel `config` en `data` samen uit je back-up.
 
 ## 6. Updates en teruggaan
 
@@ -284,7 +320,7 @@ docker compose logs --tail=50
 
 Kies voor een vaste versie de `image:`-regel uit `docker-compose.pinned.yml`
 bij de release. Om terug te gaan, herstel je de vorige versietag, controleer
-je de databasecompatibiliteit en voer je dezelfde stappen uit. Herstel zo
+je de compatibiliteit van de opslag en voer je dezelfde stappen uit. Herstel zo
 nodig de bijbehorende back-up. Controleer na afloop de diagnose en de sloten.
 
 ## Ontwikkeltests

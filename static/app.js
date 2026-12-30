@@ -138,7 +138,7 @@ function logs() {
   $("events").replaceChildren(...(rows.length ? rows : [node("div","Geen meldingen")]));
 }
 
-const generalFields=["host","ftpPort","activeIp","timezone","minutes","days"];
+const generalFields=["host","ftpPort","activeIp","timezone","minutes","days","layout"];
 function showSources() {
   const targets={windows:"schedule", encoder:"quickSync"};
   document.querySelectorAll("[data-source]").forEach(label=>{
@@ -180,7 +180,7 @@ async function refresh() {
     showSources();
     $("limit").textContent=opts.minutes;
     $("pin").placeholder=state.pin_set ? "Ingesteld" : "Vier cijfers";
-    $("sync").disabled=$("diagnose").disabled=$("videoTest").disabled=!!state.activity;
+    $("scan").disabled=$("sync").disabled=$("diagnose").disabled=$("videoTest").disabled=!!state.activity;
     $("device").textContent=state.qsv ? "Intel-apparaat toegankelijk. Controleer de werking met de videotest." :
       "Geen toegang tot /dev/dri/renderD128. Recorder gebruikt de CPU.";
     $("videoResult").textContent=state.activity==="Videotest" ? "Test loopt…" : state.video_test ?
@@ -202,6 +202,7 @@ $("category").oninput=$("logsearch").oninput=logs;
 $("setup").onclick=()=>openTab("settings");
 $("add").onclick=()=>slot();
 $("sync").onclick=()=>post("start/sync");
+$("scan").onclick=async()=>{ if (await post("start/scan")) toast("Lokale bibliotheekscan gestart"); };
 $("diagnose").onclick=()=>post("start/diagnose");
 $("logout").onclick=()=>post("logout");
 $("videoTest").onclick=()=>post("start/video");
@@ -233,7 +234,7 @@ $("options").onsubmit=async e=>{
     && !confirm(`Opnames die minstens ${days} dag(en) ontbreken kunnen bij de volgende controle definitief worden gewist. Doorgaan?`)) return;
   const windows=Array.from(document.querySelectorAll(".slot"),line=>Array.from(line.querySelectorAll("input"),i=>i.value));
   const edits={windows,cleanup,days,host:$("host").value.trim(),activeIp:$("activeIp").value.trim(),ftpPort:Number($("ftpPort").value),
-    minutes:Number($("minutes").value),timezone:$("timezone").value.trim()};
+    minutes:Number($("minutes").value),timezone:$("timezone").value.trim(),layout:$("layout").value};
   if ($("pin").value) edits.pin=$("pin").value;
   if (await saveChanges(edits)) {
     $("pin").value="";

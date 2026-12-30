@@ -1,70 +1,61 @@
-"""Persistente catalogus. Alleen het FTP-manifest geeft toestemming tot opruimen."""
-from contextlib import contextmanager
+"""Index in het geheugen. De lokale opname en haar JSON-bestand zijn leidend."""
 from datetime import datetime
 import json
 import os
 from pathlib import Path
-import re
-import sqlite3
 import time
 
 import humax
 import preferences as pref
+import sidecar as sc
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 CONFIG = Path(os.environ.get("CONFIG_DIR", "/config"))
 DEFAULTS = pref.DEFAULTS
-
-
-@contextmanager
-def db():
-    con = sqlite3.connect(CONFIG / "humax.sqlite", timeout=15)
-    con.row_factory = sqlite3.Row
-    try:
-        with con:
-            yield con
-    finally:
-        con.close()
+_items = {}
+_converting = None
 
 
 def init():
-    (CONFIG / "proxies").mkdir(exist_ok=True)
-    with db() as c:
-        c.executescript("""
-        CREATE TABLE IF NOT EXISTS items(
-          id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT UNIQUE, source TEXT,
-          title TEXT, recorded TEXT, size INTEGER, mtime INTEGER,
-          locked INTEGER DEFAULT 0, missing INTEGER, checks INTEGER DEFAULT 0,
-          proxy TEXT DEFAULT 'wachtrij', codec TEXT, duration REAL);
-        CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
-        CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at TEXT, kind TEXT, message TEXT);
-        """)
-        c.execute("UPDATE items SET proxy='wachtrij' WHERE proxy='bezig'")
+    if not (CONFIG / "settings.json").exists():
+        from legacy import import_previous
+        import_previous(CONFIG, DATA)
 
 
-def log(message, kind="Sync"):
-    with db() as c:
-        c.execute("INSERT INTO events(at,kind,message) VALUES (?,?,?)",
-                  (datetime.now().isoformat(" ", "seconds"), kind, message[:1000]))
-        c.execute("DELETE FROM events WHERE id <= (SELECT max(id)-2000 FROM events)")
+def load(name, default):
+    path = sc.safe(CONFIG, name)
+    if not path.exists():
+        return default
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def get(key, default=None):
-    with db() as c:
-        row = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
-        return json.loads(row[0]) if row else default
+    return load("settings.json", {}).get(key, default)
 
 
 def put(key, value):
-    with db() as c:
-        c.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, json.dumps(value)))
+    with sc.locked(CONFIG):
+        state = load("settings.json", {})
+        state[key] = value
+        sc.save(CONFIG / "settings.json", state)
+
+
+def events():
+    return load("events.json", [])
+
+
+def log(message, kind="Sync"):
+    with sc.locked(CONFIG):
+        rows = events()
+        entry = {"at": datetime.now().isoformat(" ", "seconds"), "kind": kind, "message": message[:1000]}
+        sc.save(CONFIG / "events.json", [entry] + rows[:1999])
 
 
 def local_options():
-    stored = get("options", {})
-    encoder = get("encoder")
-    if encoder is not None:
-        stored["encoder"] = encoder
+    state = load("settings.json", {})
+    stored = state.get("options", {})
+    if "encoder" in state:
+        stored["encoder"] = state["encoder"]
     return {k: v for k, v in stored.items() if k in DEFAULTS}
 
 
@@ -85,107 +76,175 @@ def configured(opts=None):
     return bool(target.host and (target.pin or target.config.is_file()))
 
 
-def safe(root, relative):
-    path = root / relative
-    if path.resolve() != path or root not in path.parents or ".." in path.parts:
-        raise ValueError("Onveilig pad")
-    return path
+def row(video, meta):
+    return {**meta, "path": str(video.relative_to(DATA)), "size": meta["local"][".ts"][0]}
 
 
-def proxy(row, ext="mp4"):
-    return safe(CONFIG, f"proxies/{row['id']}.{ext}")
+def overview():
+    keys = ("id", "title", "recorded", "size", "locked", "missing", "proxy", "codec", "duration")
+    items = [{**{k: r[k] for k in keys}, "managed": bool(r["source"])}
+             for r in _items.copy().values()]
+    return sorted(items, key=lambda r: r["recorded"], reverse=True)
 
 
-def manifest():
-    path = safe(DATA, ".humax.json")
-    return json.loads(path.read_text()) if path.exists() else {}
-
-
-def managed(state):
-    for source, entry in state.items():
-        day = datetime.strptime(entry["day"], "%Y-%m-%d")
-        for name, info in entry["files"].items():
-            path = Path(name)
-            if path.name != name or path.stem != Path(source).name:
-                raise ValueError("Afwijkende manifestnaam")
-            if path.suffix.lower() == ".ts":
-                relative = humax.folder(day) / Path(source).parent / name
-                yield str(relative), (source, info[0])
+def scan_video(video):
+    stamp = sc.stamp(video)
+    meta = sc.read(video)
+    dirty = not meta
+    if not meta:
+        meta = sc.new(video, humax.recorded(video) or datetime.fromtimestamp(video.stat().st_mtime))
+    elif meta["local"][".ts"] != stamp:
+        # Een lokaal vervangen opname mag nooit op grond van oude metadata worden gewist.
+        meta.update(source=None, missing=None, checks=0, proxy="wachtrij", codec=None, duration=None)
+        meta["local"] = {k: v for k, v in meta["local"].items() if k in sc.DERIVED}
+        meta["local"][".ts"] = stamp
+        dirty = True
+    if meta["proxy"] == "bezig" and meta["id"] != _converting:
+        meta["proxy"] = "wachtrij"
+        dirty = True
+    if meta["proxy"] == "klaar" and not all(sc.owned(video, meta, ext) for ext in sc.DERIVED):
+        meta["proxy"] = "wachtrij"
+        dirty = True
+    if dirty:
+        sc.write(video, meta)
+    return meta
 
 
 def index():
-    known = dict(managed(manifest()))
-    found = set()
-    def failed(error):
-        raise error
-    with db() as c:
-        for directory, _, names in os.walk(DATA, onerror=failed):
-            for name in names:
-                if not name.lower().endswith(".ts"):
+    global _items
+    found = {}
+    conflicts = []
+    with sc.locked(DATA):
+        for video in sc.videos(DATA):
+            try:
+                meta = scan_video(video)
+                if meta["id"] in found:
+                    # Bij dubbele identificatie is niet betrouwbaar vast te stellen
+                    # welke set de gebruiker wil beheren. Behoud beide ongewijzigd.
+                    conflicts.append(meta["id"])
                     continue
-                path = Path(directory) / name
-                if path.is_symlink() or not path.is_file():
-                    continue
-                rel = str(path.relative_to(DATA))
-                found.add(rel)
-                stat = path.stat()
-                source, size = known.get(rel, (None, None))
-                if size != stat.st_size:
-                    source = None
-                date = humax.recorded(path) or datetime.fromtimestamp(stat.st_mtime)
-                title = re.sub(r"_\d{8}_\d{4}(?:_\d+)?$", "", path.stem)
-                c.execute("""INSERT INTO items(path,source,title,recorded,size,mtime)
-                    VALUES (?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET
-                    source=excluded.source, size=excluded.size, mtime=excluded.mtime,
-                    proxy=CASE WHEN size!=excluded.size OR mtime!=excluded.mtime
-                     THEN 'wachtrij' ELSE proxy END""",
-                          (rel, source, title, date.isoformat(), stat.st_size, stat.st_mtime_ns))
-        for row in c.execute("SELECT * FROM items").fetchall():
-            if row["path"] not in found:
-                # Behoud vergrendelingen, ook als het volume tijdelijk ontbreekt.
-                c.execute("UPDATE items SET proxy='offline' WHERE id=?", (row["id"],))
-            elif row["proxy"] == "offline" or (row["proxy"] == "klaar" and not proxy(row).is_file()):
-                c.execute("UPDATE items SET proxy='wachtrij' WHERE id=?", (row["id"],))
+                found[meta["id"]] = row(video, meta)
+            except FileNotFoundError:
+                continue  # Verplaatst tijdens de scan.
+            except (ValueError, PermissionError):
+                log(f"Controleer metadatabestand en rechten bij {video.name}.", "Systeem")
+        for number in set(conflicts):
+            duplicate = found.pop(number)
+            log(f"Dubbele opname-ID bij {duplicate['title']}. Controleer de kopieën.", "Systeem")
+        _items = found
+    return len(found)
+
+
+def current(number):
+    """Lees vlak vóór bewerken opnieuw, ook als de worker intussen heeft geschreven."""
+    item = _items[number]
+    video = sc.safe(DATA, item["path"])
+    meta = sc.read(video)
+    if not meta or meta["id"] != number or not sc.owned(video, meta, ".ts"):
+        raise KeyError(number)
+    return video, meta
+
+
+def update(video, meta):
+    sc.write(video, meta)
+    _items[meta["id"]] = row(video, meta)
+
+
+def change(number, action):
+    with sc.locked(DATA):
+        video, meta = current(number)
+        if action in ("lock", "unlock"):
+            meta["locked"] = action == "lock"
+        elif action == "retry" and meta["proxy"] == "fout":
+            meta["proxy"] = "wachtrij"
+        else:
+            raise KeyError(action)
+        update(video, meta)
+
+
+def claim():
+    global _converting
+    with sc.locked(DATA):
+        queue = (r for r in _items.values() if r["proxy"] == "wachtrij")
+        item = max(queue, key=lambda r: r["recorded"], default=None)
+        if not item or _converting:
+            return None
+        try:
+            video, meta = current(item["id"])
+        except (KeyError, ValueError):
+            _items.pop(item["id"], None)
+            return None
+        meta["proxy"] = "bezig"
+        update(video, meta)
+        _converting = meta["id"]
+        return _items[_converting]
+
+
+def finish(item, outputs=None, codec=None, duration=None):
+    global _converting
+    with sc.locked(DATA):
+        try:
+            video, meta = current(item["id"])
+            if meta["local"][".ts"] != item["local"][".ts"]:
+                return
+            if outputs:
+                for ext in outputs:
+                    target = video.with_suffix(ext)
+                    if sc.stamp(target) and not sc.owned(video, meta, ext):
+                        raise FileExistsError("Onbekend bijbestand")
+                for ext, temp in outputs.items():
+                    target = video.with_suffix(ext)
+                    temp.replace(target)
+                    meta["local"][ext] = sc.stamp(target)
+                meta.update(proxy="klaar", codec=codec, duration=duration)
+            else:
+                meta["proxy"] = "fout"
+            update(video, meta)
+        finally:
+            _converting = None
 
 
 def observe(first, second, complete=False, now=None):
-    """Herstel aanwezigheid direct; tel afwezigheid alleen na een geslaagde taak."""
+    """Alleen ongewijzigde bestanden van een unieke, bevestigde bron opruimen."""
     now = int(time.time()) if now is None else now
-    seen = {str(p.with_suffix("")) for p in set(first) | set(second)}
-    videos = [{p for p in scan if p.suffix.lower() == ".ts"} for scan in (first, second)]
-    confirmed = bool(videos[0]) and videos[0] == videos[1]
+    seen = {p.with_suffix("") for p in set(first) | set(second)}
+    confirmed = complete and first == second and any(p.suffix.lower() == ".ts" for p in first)
     opts = options()
-    cleanup, days = opts["cleanup"], opts["days"]
-    removed = []
-    with db() as c:
-        c.execute("BEGIN IMMEDIATE")
-        for row in c.execute("SELECT * FROM items WHERE source IS NOT NULL").fetchall():
-            if row["source"] in seen:
-                c.execute("UPDATE items SET missing=NULL,checks=0 WHERE id=?", (row["id"],))
+    days = opts["days"]
+    with sc.locked(DATA):
+        for source, video in sc.managed(DATA).items():
+            if video is None:
                 continue
-            if not complete or not confirmed or row["proxy"] == "offline":
+            meta = sc.read(video)
+            if not meta or not sc.owned(video, meta, ".ts"):
                 continue
-            c.execute("UPDATE items SET missing=coalesce(missing,?),checks=checks+1 WHERE id=?",
-                      (now, row["id"]))
-            if (not cleanup or row["locked"] or row["checks"] < 1 or row["missing"] is None
-                    or now - row["missing"] < days * 86400 or row["proxy"] == "bezig"):
+            if Path(source).with_suffix("") in seen:
+                if meta["missing"] is not None:
+                    meta.update(missing=None, checks=0)
+                    update(video, meta)
                 continue
-            state = manifest()
-            if dict(managed(state)).get(row["path"]) != (row["source"], row["size"]):
+            if not confirmed:
                 continue
-            video = safe(DATA, row["path"])
-            if not video.is_file() or video.stat().st_mtime_ns != row["mtime"]:
+            if meta["missing"] is None:
+                meta.update(missing=now, checks=0)
+            meta["checks"] += 1
+            update(video, meta)
+            if (not opts["cleanup"] or meta["locked"] or meta["proxy"] == "bezig"
+                    or meta["checks"] < 2 or now - meta["missing"] < days * 86400):
                 continue
-            files = state[row["source"]]["files"]
-            paths = [safe(DATA, video.parent / name) for name in files]
-            if any(path.suffix.lower() not in humax.EXTENSIONS or
-                   (path.exists() and path.stat().st_size != files[path.name][0]) for path in paths):
-                continue
-            for path in [proxy(row), proxy(row, "jpg"), *paths]:
-                if path != video:
-                    path.unlink(missing_ok=True)
-            video.unlink()
-            c.execute("DELETE FROM items WHERE id=?", (row["id"],))
-            removed.append(row["title"])
-    for title in removed:
-        log(f"Na bewaartermijn ({days} d) verwijderd: {title}", "Opschoning")
+            targets = []
+            for ext in meta["local"]:
+                target = video if ext == ".ts" else video.with_suffix(ext)
+                if target.is_symlink() or (target.exists() and not sc.owned(video, meta, ext)):
+                    break
+                if target != video and target.exists():
+                    targets.append(target)
+            else:
+                if sc.read(video) != meta or not sc.owned(video, meta, ".ts"):
+                    continue
+                for target in targets:
+                    target.unlink()
+                video.unlink()
+                video.with_suffix(".json").unlink()
+                _items.pop(meta["id"], None)
+                log(f"Na bewaartermijn ({days} d) verwijderd: {meta['title']}", "Opschoning")

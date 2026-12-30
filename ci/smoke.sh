@@ -34,7 +34,8 @@ headers = {"Origin": url, "Content-Type": "application/json", "X-Humax": "1"}
 assert client.open(http.Request(url + "/api/login", body, headers)).status == 204
 assert json.load(client.open(url + "/api"))["options"]["encoder"] == "cpu"
 PY
-[[ "$(stat -c '%u' "$root/config/humax.sqlite")" == "$(id -u)" ]]
+[[ "$(stat -c '%u' "$root/config/settings.json")" == "$(id -u)" ]]
+[[ ! -e "$root/config/humax.sqlite" ]]
 if [[ "$mode" == bridge ]]; then
     python3 test_ftp.py "$gateway" "$container"
 fi

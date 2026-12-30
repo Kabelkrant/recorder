@@ -8,5 +8,7 @@
 !server.py
 !start.py
 !preferences.py
+!sidecar.py
+!legacy.py
 !static/
 !static/**

@@ -14,6 +14,7 @@ import library as lib
 import media
 import preferences as pref
 import server
+import sidecar as sc
 
 
 class ContainerTests(unittest.TestCase):
@@ -35,16 +36,22 @@ class ContainerTests(unittest.TestCase):
         self.address = "http://192.168.1.20:8045"
         self.client.environ_base["REMOTE_ADDR"] = "192.168.1.25"
         self.assertEqual(self.login().status_code, 204)
-        self.movie = lib.DATA / "2026-12/30 Woensdag/Film_20261230_2044.ts"
+        self.movie = lib.DATA / "2026-12-30/Film_20261230_2044.ts"
         self.movie.parent.mkdir(parents=True)
         self.movie.write_bytes(b"0123456789")
         self.movie.with_suffix(".nts").write_bytes(b"abc")
-        entry = {"day": "2026-12-30", "files": {p.name: [p.stat().st_size,"Dec","30","20:44"]
-                                                 for p in self.movie.parent.iterdir()}}
-        humax.save(lib.DATA / ".humax.json", {self.movie.stem: entry})
+        self.mark_managed()
         lib.index()
         self.other = {Path("iets.ts"): (3, "Dec", "30", "20:45")}
         lib.put("options", {"cleanup": True})
+
+    def mark_managed(self):
+        meta = sc.new(self.movie, humax.recorded(self.movie))
+        meta["local"][".nts"] = sc.stamp(self.movie.with_suffix(".nts"))
+        meta["source"] = {"path": self.movie.name, "files": {
+            ext: [stamp[0], "Dec", "30", "20:44"] for ext, stamp in meta["local"].items()}}
+        sc.write(self.movie, meta)
+        self.number = meta["id"]
 
     def post(self, path, body=None):
         return self.client.post("/api/" + path, base_url=self.address, json=body or {},
@@ -69,13 +76,13 @@ class ContainerTests(unittest.TestCase):
         self.assertFalse(self.get().json["items"])
 
     def test_lock(self):
-        self.assertEqual(self.post("items/1/lock").status_code, 204)
+        self.assertEqual(self.post(f"items/{self.number}/lock").status_code, 204)
         self.observe(1)
         self.observe(9)
         lib.init()
         self.assertTrue(self.get().json["items"][0]["locked"])
         self.assertTrue(self.movie.exists())
-        self.post("items/1/unlock")
+        self.post(f"items/{self.number}/unlock")
         self.observe(10)
         self.assertFalse(self.movie.exists())
 
@@ -92,6 +99,122 @@ class ContainerTests(unittest.TestCase):
         lib.observe({Path(self.movie.name): ()}, self.other)
         self.observe(9)
         self.assertTrue(self.movie.exists())
+
+    def test_move_and_rescan(self):
+        self.post(f"items/{self.number}/lock")
+        new = lib.DATA / "Verplaatst.ts"
+        for ext in (".ts", ".nts", ".json"):
+            self.movie.with_suffix(ext).rename(new.with_suffix(ext))
+        with patch.object(humax, "connect") as ftp:
+            lib.index()
+            ftp.assert_not_called()
+        item, = self.get().json["items"]
+        self.assertEqual(item["id"], self.number)
+        self.assertTrue(item["locked"] and item["managed"])
+        with self.get(f"/media/{self.number}/original") as response:
+            self.assertEqual(response.data, b"0123456789")
+        new.unlink()
+        lib.index()
+        self.assertFalse(self.get().json["items"])
+
+    def test_missing_and_broken_json(self):
+        path = self.movie.with_suffix(".json")
+        path.unlink()
+        lib.index()
+        self.assertIsNone(sc.read(self.movie)["source"])
+        self.assertFalse((lib.CONFIG / "humax.sqlite").exists())
+        self.assertFalse((lib.CONFIG / "proxies").exists())
+        path.write_text("ongeldig")
+        lib.index()
+        self.observe(1)
+        self.observe(9)
+        self.assertTrue(self.movie.exists())
+        self.assertEqual(path.read_text(), "ongeldig")
+
+    def test_modified_companion_protected(self):
+        self.observe(1)
+        self.movie.with_suffix(".nts").write_bytes(b"eigen")
+        self.observe(10)
+        self.assertTrue(self.movie.exists())
+        self.assertEqual(self.movie.with_suffix(".nts").read_bytes(), b"eigen")
+
+    def test_duplicate_source_protected(self):
+        copy = lib.DATA / "Kopie"
+        shutil.copytree(self.movie.parent, copy)
+        lib.index()
+        self.observe(1)
+        self.observe(9)
+        self.assertTrue(self.movie.exists())
+        self.assertTrue((copy / self.movie.name).exists())
+        self.assertFalse(lib.overview())
+
+    def test_lock_during_conversion(self):
+        item = lib.claim()
+        lib.change(self.number, "lock")
+        lib.index()
+        self.assertEqual(lib.overview()[0]["proxy"],"bezig")
+        lib.finish(item)
+        self.assertTrue(sc.read(self.movie)["locked"])
+        self.assertEqual(sc.read(self.movie)["proxy"],"fout")
+
+    def test_symlink_sidecars_protected(self):
+        other = lib.CONFIG / "toegangscode.txt"
+        self.movie.with_suffix(".mp4").symlink_to(other)
+        self.assertTrue(media.process_next())
+        self.assertEqual(self.get(f"/media/{self.number}/play").status_code,404)
+        meta = self.movie.with_suffix(".json")
+        meta.unlink()
+        meta.symlink_to(other)
+        lib.index()
+        self.assertFalse(lib.overview())
+        self.assertEqual(self.login().status_code,204)
+
+    def test_unrelated_proxy_not_overwritten(self):
+        target = self.movie.with_suffix(".mp4")
+        target.write_bytes(b"eigen")
+        with patch.object(media,"encode") as encoder:
+            self.assertTrue(media.process_next())
+            encoder.assert_not_called()
+        self.assertEqual(target.read_bytes(), b"eigen")
+        self.assertEqual(sc.read(self.movie)["proxy"],"fout")
+
+    def test_layout_precedence(self):
+        self.assertEqual(lib.options()["layout"], "YYYY-MM-DD")
+        self.assertEqual(self.post("options",{"layout":"../"}).status_code,400)
+        self.assertEqual(self.post("options",{"layout":"flat"}).status_code,204)
+        pref.OVERRIDES, pref.LOCKS = pref.environment({"FOLDER_LAYOUT":"YYYY-MM"})
+        self.assertEqual(self.get().json["options"]["layout"],"YYYY-MM")
+        self.assertEqual(self.post("options",{"layout":"legacy"}).status_code,409)
+        pref.OVERRIDES, pref.LOCKS = pref.environment({})
+        self.assertEqual(lib.options()["layout"],"flat")
+
+    def test_legacy_import_once(self):
+        import sqlite3
+        old = lib.DATA / "2026-12/30 Woensdag" / self.movie.name
+        old.parent.mkdir(parents=True)
+        self.movie.rename(old)
+        sc.save(lib.DATA / ".humax.json", {old.stem: {"day":"2026-12-30",
+                "files":{old.name:[10,"Dec","30","20:44"]}}})
+        db = sqlite3.connect(lib.CONFIG / "humax.sqlite")
+        db.executescript("""
+            CREATE TABLE settings(key TEXT, value TEXT);
+            INSERT INTO settings VALUES ('options','{"days":15}');
+            CREATE TABLE events(id INTEGER PRIMARY KEY, at TEXT, kind TEXT, message TEXT);
+            CREATE TABLE items(path TEXT, source TEXT, locked INTEGER);
+        """)
+        db.execute("INSERT INTO items VALUES (?,?,1)", (str(old.relative_to(lib.DATA)), old.stem))
+        db.commit()
+        db.close()
+        (lib.CONFIG / "settings.json").unlink()
+        lib.init()
+        lib.index()
+        self.assertEqual(lib.options()["days"],15)
+        self.assertTrue(sc.read(old)["locked"])
+        self.assertEqual(sc.read(old)["source"]["path"],old.name)
+        old.with_suffix(".json").unlink()
+        lib.init()
+        lib.index()
+        self.assertIsNone(sc.read(old)["source"])
 
     def test_unmanaged_and_different_size(self):
         local = lib.DATA / "Lokaal.ts"
@@ -172,8 +295,8 @@ class ContainerTests(unittest.TestCase):
                 self.assertIn(f"`{name}_FILE`", readme)
 
     def test_cpu_on_missing_device_and_failure(self):
-        with lib.db() as c:
-            row = c.execute("SELECT * FROM items").fetchone()
+        row = lib.claim()
+        self.addCleanup(lib.finish, row)
         def fake_encode(inputs, target, hardware):
             if hardware:
                 raise subprocess.CalledProcessError(1, "ffmpeg")
@@ -183,12 +306,12 @@ class ContainerTests(unittest.TestCase):
             lib.put("encoder", mode)
             with patch.object(media, "qsv_available", return_value=available), \
                  patch.object(media, "encode", side_effect=fake_encode) as encode, \
-                 patch.object(subprocess, "run"):
+                 patch.object(subprocess, "run"), patch.object(lib, "finish"):
                 media.convert(row)
                 self.assertEqual([call.args[-1] for call in encode.call_args_list], calls)
 
     def test_ranges(self):
-        response = self.get("/media/1/original", headers={"Range":"bytes=2-4"})
+        response = self.get(f"/media/{self.number}/original", headers={"Range":"bytes=2-4"})
         with response:
             self.assertEqual(response.status_code, 206)
             self.assertEqual(response.data, b"234")
@@ -212,7 +335,7 @@ class ContainerTests(unittest.TestCase):
             "WEB_BIND":"127.0.0.1", "WEB_PORT":"8050", "WEB_ACCESS_CODE":secrets.token_urlsafe(),
             "TZ":"Europe/Brussels", "QUICK_SYNC":"true", "AUTO_DELETE":"false",
             "MANUAL_SYNC_MINUTES":"120", "SYNC_WINDOWS":"01:00-03:00, 13:15-14:00",
-            "RETENTION_DAYS":"30",
+            "RETENTION_DAYS":"30", "FOLDER_LAYOUT":"YYYY/MM/DD",
         }
         pref.OVERRIDES, pref.LOCKS = pref.environment(variables)
         self.assertEqual(set(pref.LOCKS),set(pref.NAMES))
@@ -339,20 +462,29 @@ class ContainerTests(unittest.TestCase):
     def test_real_conversion(self):
         subprocess.run(media.FF + media.TEST + ["-f","lavfi","-i","anullsrc=duration=1",
                        "-c:v","mpeg2video","-c:a","mp2","-f","mpegts",str(self.movie)],check=True)
-        state = lib.manifest()
-        state[self.movie.stem]["files"][self.movie.name][0] = self.movie.stat().st_size
-        humax.save(lib.DATA / ".humax.json", state)
+        self.mark_managed()
         lib.index()
         self.assertTrue(media.process_next())
         item = self.get().json["items"][0]
         self.assertEqual((item["proxy"],item["codec"]),("klaar","CPU"))
         audio = subprocess.check_output(["ffprobe","-v","error","-select_streams","a",
-                     "-show_entries","stream=codec_name","-of","csv=p=0",str(lib.proxy(item))])
+                     "-show_entries","stream=codec_name","-of","csv=p=0",str(self.movie.with_suffix(".mp4"))])
         self.assertIn(b"aac", audio)
         for kind in ("poster","play","proxy"):
-            with self.get("/media/1/"+kind) as response:
+            with self.get(f"/media/{self.number}/"+kind) as response:
                 self.assertEqual(response.status_code, 200)
                 self.assertTrue(response.data)
+        self.movie.with_suffix(".jpg").unlink()
+        lib.index()
+        with patch.object(media, "encode") as encode:
+            self.assertTrue(media.process_next())
+            encode.assert_not_called()
+        self.assertTrue(self.movie.with_suffix(".jpg").exists())
+        self.movie.with_suffix(".mp4").unlink()
+        lib.index()
+        self.assertTrue(media.process_next())
+        self.assertEqual(sc.read(self.movie)["proxy"],"klaar")
         self.observe(1)
         self.observe(9)
-        self.assertFalse(lib.proxy(item).exists())
+        for ext in (".mp4", ".jpg", ".json"):
+            self.assertFalse(self.movie.with_suffix(ext).exists())
