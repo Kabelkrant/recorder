@@ -4,6 +4,7 @@ __pycache__/
 *.local.yml
 data/
 config/
+secrets/
 ftp.json
 toegangscode.txt
 *.sqlite*

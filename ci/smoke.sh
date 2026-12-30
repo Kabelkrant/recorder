@@ -6,7 +6,7 @@ mkdir "$root/config" "$root/data"
 container=$(docker run -d --network host --init --read-only --tmpfs /tmp \
     --cap-drop ALL --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges:true \
     -v "$root/config:/config" -v "$root/data:/data" \
-    -e HUMAX_HOST=192.0.2.10 -e WEB_BIND=127.0.0.1 recorder:test)
+    -e HUMAX_HOST=192.168.1.50 -e WEB_BIND=127.0.0.1 recorder:test)
 trap 'docker logs "$container"; docker rm -f "$container" >/dev/null' EXIT
 url=http://127.0.0.1:8045
 curl -fsS --retry 6 --retry-connrefused --retry-max-time 30 "$url/" | grep -q 'Inloggen'

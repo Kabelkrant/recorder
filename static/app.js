@@ -26,7 +26,7 @@ async function post(path, body = {}) {
       toast([400,409].includes(res.status) ? await res.text() : `Opdracht mislukt (${res.status})`);
       return false;
     }
-    if (path==="logout") location.replace("/");
+    if (path==="logout" || path==="access") location.replace("/");
     else await refresh();
     return true;
   } catch { toast("Verbinding met Humax verloren."); return false; }
@@ -105,7 +105,7 @@ function render() {
   $("empty").hidden = !!items.length;
   $("emptyTitle").textContent = state.items.length ? "Geen resultaten" : "Nog geen opnames";
   $("emptyNote").textContent = state.items.length ? "Pas je zoekopdracht of filter aan." :
-    state.configured ? "Zet de Humax aan en kies ‘Nu synchroniseren’." : "Stel de FTP-pincode in om je eerste opnames op te halen.";
+    state.configured ? "Zet de Humax aan en kies ‘Nu synchroniseren’." : "Stel het Humax-adres en de FTP-pincode in om je eerste opnames op te halen.";
   $("setup").hidden = !!state.items.length || state.configured;
 }
 
@@ -138,6 +138,31 @@ function logs() {
   $("events").replaceChildren(...(rows.length ? rows : [node("div","Geen meldingen")]));
 }
 
+const generalFields=["host","ftpPort","timezone","minutes","days"];
+function showSources() {
+  const targets={windows:"schedule", encoder:"quickSync"};
+  document.querySelectorAll("[data-source]").forEach(label=>{
+    const key=label.dataset.source;
+    const locked=!!state.locked[key];
+    $(targets[key] || key).disabled=locked;
+    label.textContent=locked ? `Docker · ${state.sources[key]}` : state.sources[key];
+    label.classList.toggle("managed",locked);
+  });
+  $("managed").hidden=!Object.keys(state.locked).length;
+  $("videoOptions").querySelector("button").disabled=!!state.locked.encoder;
+  $("listener").querySelector("button").disabled=!!(state.locked.bind && state.locked.port);
+  $("options").querySelector(".accent").disabled=[...generalFields,"pin","cleanup","windows"].every(k=>state.locked[k]);
+  $("restart").hidden=!state.restart;
+  $("restart").textContent=`Na herstart bereikbaar op http://${state.options.bind}:${state.options.port}`;
+}
+
+async function saveChanges(values) {
+  const edits=Object.fromEntries(Object.entries(values).filter(([key,value])=>
+    !state.locked[key] && JSON.stringify(value)!==JSON.stringify(state.options[key])));
+  if (!Object.keys(edits).length) { toast("Geen wijzigingen"); return false; }
+  return post("options",edits);
+}
+
 async function refresh() {
   try {
     const first = !state;
@@ -150,10 +175,11 @@ async function refresh() {
       opts.windows.forEach(w=>slot(...w));
       $("cleanup").checked=opts.cleanup;
       $("quickSync").checked=opts.encoder==="auto";
+      for (const id of [...generalFields,"bind","port"]) $(id).value=opts[id];
     }
-    $("tuner").textContent=state.tuner;
-    $("timezone").textContent=state.timezone;
-    $("pin").placeholder=state.configured ? "Ongewijzigd" : "Vier cijfers";
+    showSources();
+    $("limit").textContent=opts.minutes;
+    $("pin").placeholder=state.pin_set ? "Ingesteld" : "Vier cijfers";
     $("sync").disabled=$("diagnose").disabled=$("videoTest").disabled=!!state.activity;
     $("device").textContent=state.qsv ? "Intel-apparaat toegankelijk. Controleer de werking met de videotest." :
       "Geen toegang tot /dev/dri/renderD128. Recorder gebruikt de CPU.";
@@ -179,9 +205,10 @@ $("sync").onclick=()=>post("start/sync");
 $("diagnose").onclick=()=>post("start/diagnose");
 $("logout").onclick=()=>post("logout");
 $("videoTest").onclick=()=>post("start/video");
-for (const section of ["general","video"]) {
+const sections=["general","video","server"];
+for (const section of sections) {
   $(section+"Tab").onclick=()=>{
-    for (const id of ["general","video"]) {
+    for (const id of sections) {
       $(id+"Settings").hidden=id!==section;
       $(id+"Tab").setAttribute("aria-pressed",String(id===section));
     }
@@ -201,12 +228,28 @@ $("copy").onclick=async()=>{
 $("options").onsubmit=async e=>{
   e.preventDefault();
   const cleanup=$("cleanup").checked;
-  if (cleanup && !state.options.cleanup && !confirm("Automatisch verwijderen inschakelen? Ook opnames die al zeven dagen ontbreken kunnen bij de volgende controle definitief worden gewist.")) return;
+  const days=Number($("days").value);
+  if (cleanup && (!state.options.cleanup || days<state.options.days)
+    && !confirm(`Opnames die minstens ${days} dag(en) ontbreken kunnen bij de volgende controle definitief worden gewist. Doorgaan?`)) return;
   const windows=Array.from(document.querySelectorAll(".slot"),line=>Array.from(line.querySelectorAll("input"),i=>i.value));
-  if (await post("options",{windows,cleanup,pin:$("pin").value})) {
+  const edits={windows,cleanup,days,host:$("host").value.trim(),ftpPort:Number($("ftpPort").value),
+    minutes:Number($("minutes").value),timezone:$("timezone").value.trim()};
+  if ($("pin").value) edits.pin=$("pin").value;
+  if (await saveChanges(edits)) {
     $("pin").value="";
     toast("Instellingen opgeslagen");
   }
+};
+$("listener").onsubmit=async e=>{
+  e.preventDefault();
+  if (await saveChanges({bind:$("bind").value.trim(),port:Number($("port").value)}))
+    toast("Webserver opgeslagen. Herstart de container om dit toe te passen.");
+};
+$("accessForm").onsubmit=async e=>{
+  e.preventDefault();
+  const access=$("newCode").value;
+  if (access!==$("repeatCode").value) return toast("De nieuwe codes komen niet overeen.");
+  await post("access",{current:$("currentCode").value,access});
 };
 refresh();
 setInterval(refresh,5000);

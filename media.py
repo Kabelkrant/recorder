@@ -122,7 +122,7 @@ def diagnose():
     report.update(test_video())
     stage = "aanmelden"
     try:
-        with humax.connect(lib.CONFIG / "ftp.json") as ftp:
+        with humax.connect(lib.endpoint()) as ftp:
             stage = "actieve dataverbinding"
             files = humax.scan(ftp)
             report["FTP"] = {"lijst": True, "opnames": sum(p.suffix.lower() == ".ts" for p in files)}

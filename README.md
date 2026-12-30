@@ -7,6 +7,7 @@ maakt automatisch een lichte MP4-versie voor de browser.
 **Bèta · Linux amd64 en arm64 · Docker Compose · Lokale HTTP-interface**
 
 - [Installatie, beveiliging en updates](INSTALLATIE.md)
+- [Alle omgevingsvariabelen en voorrang](#instellingen)
 - [Docker Compose voor CPU](docker-compose.yml) · [Docker Compose voor Intel Quick Sync](docker-compose.qsv.yml)
 - [Versies en vastgezette Compose-bestanden](https://github.com/Kabelkrant/recorder/releases)
 - [Container op GHCR](https://github.com/Kabelkrant/recorder/pkgs/container/recorder)
@@ -18,8 +19,8 @@ maakt automatisch een lichte MP4-versie voor de browser.
 - H.264 op 360p met AAC, miniaturen en optionele Intel Quick Sync-encoding.
 - Originele `.ts` voor VLC en de kleinere `.mp4` afzonderlijk downloaden.
 - Logboek en ingebouwde diagnose voor FTP, opslag en video-encoding.
-- Optioneel lokaal opruimen nadat een opname minstens zeven dagen op de
-  Humax ontbreekt. Dit staat standaard uit. Vergrendelde opnames blijven staan.
+- Optioneel lokaal opruimen na een instelbare bewaartermijn (standaard
+  zeven dagen). Dit staat standaard uit. Vergrendelde opnames blijven staan.
 
 ## Docker Compose
 
@@ -134,6 +135,80 @@ Recorder gebruikt vanaf de volgende conversie `h264_qsv`. Als de gpu
 ontoegankelijk is of de hardware-encoding mislukt, neemt de CPU het over.
 Het logboek vermeldt de gebruikte encoder. Bestaande MP4’s blijven behouden.
 Decoderen, schalen en de-interlacing gebeuren op de CPU.
+
+## Instellingen
+
+**Beschikbaar op `main` na bèta 2.** De volgende instellingen zijn zowel
+via `environment:` in Docker Compose als via **Instellingen** aan te passen.
+Het gepubliceerde bètakanaal krijgt deze uitbreiding bij een volgende release.
+
+**Compose heeft per veld voorrang.** In de webinterface staat naast het
+veld de variabelenaam, `Lokaal` of `Standaard`. Velden met een expliciete
+Docker-waarde zijn alleen-lezen, ook via de API. Dit geldt ook voor
+`"false"`. Verwijder de variabele en maak de container opnieuw aan met
+`docker compose up -d` om terug te vallen op de eerdere lokale instelling
+of de standaard. Een gewone herstart leest geen gewijzigd Compose-bestand.
+
+| Variabele | Standaard zonder lokale instelling | Betekenis en invoer |
+|---|---|---|
+| `HUMAX_HOST` | Niet ingesteld | Privé-IPv4-adres van de tuner. Synchronisatie wacht tot adres en pincode zijn ingevuld. |
+| `HUMAX_PORT` | `21` | FTP-controlepoort, 1–65535. |
+| `HUMAX_PIN` / `HUMAX_PIN_FILE` | Niet ingesteld | Vier cijfers of het pad naar een bestand met de pincode. |
+| `TZ` | `Europe/Amsterdam` | IANA-tijdzone voor planning en logboek, bijvoorbeeld `Europe/Brussels`. |
+| `SYNC_WINDOWS` | `01:00-02:00` | Maximaal 24 niet-overlappende tijdvakken binnen één dag, gescheiden door komma’s. `off` schakelt de planning uit. |
+| `MANUAL_SYNC_MINUTES` | `60` | Maximale duur van een handmatige synchronisatie, 2–1440 minuten. |
+| `AUTO_DELETE` | `false` | `true` of `false`. Verwijder lokale, onvergrendelde opnames nadat de bron lang genoeg ontbreekt en twee controles dat bevestigen. |
+| `RETENTION_DAYS` | `7` | Bewaartermijn na de eerste bevestigde afwezigheid, 1–3650 dagen van 24 uur. |
+| `QUICK_SYNC` | `false` | `true` probeert Intel Quick Sync met terugval op de CPU; `false` gebruikt de CPU. Vereist voor hardware-encoding ook de apparaatkoppeling hierboven. |
+| `WEB_BIND` | `127.0.0.1` | Eigen LAN-adres van de server (RFC 1918) of localhost. Gebruik voor externe LAN-toegang eerst het serveradres in Compose. |
+| `WEB_PORT` | `8045` | HTTP-poort, 1024–65535. |
+| `WEB_ACCESS_CODE` / `WEB_ACCESS_CODE_FILE` | Automatisch gegenereerd | Toegangscode van 24–128 afdrukbare ASCII-tekens zonder spaties, of een bestandspad in de container. |
+
+De twee volledige Compose-voorbeelden hierboven zetten vier velden vast.
+Wil je bijvoorbeeld het tijdschema, de bewaartermijn en de encoder ook
+centraal beheren? Voeg dit toe onder het bestaande `environment:`:
+
+```yml
+      SYNC_WINDOWS: "01:00-02:00,13:30-14:15"
+      MANUAL_SYNC_MINUTES: "90"
+      AUTO_DELETE: "false"
+      RETENTION_DAYS: "14"
+      QUICK_SYNC: "true"
+```
+
+In de webinterface staan de FTP-, plannings- en opruimopties onder
+**Algemeen**, de encoder onder **Videoconversie**, en het luisteradres,
+de poort en de toegangscode onder **Webserver**. Na een wijziging van
+het luisteradres of de poort via de webinterface moet je de container
+herstarten. Een nieuwe toegangscode beëindigt bestaande aanmeldingen.
+Overige wijzigingen gelden vanaf de volgende taak. Verkort de bewaartermijn
+alleen nadat je de vergrendelingen hebt gecontroleerd.
+
+### Geheimen via bestanden
+
+Gebruik voor de pincode en toegangscode bij voorkeur de webinterface of
+de `_FILE`-varianten. Gewone omgevingsvariabelen zijn voor Docker-beheerders
+zichtbaar. Kies per geheim óf de directe variabele óf het bestandspad.
+Sla nooit echte codes in Compose, Git of een issue op.
+
+Voorbeeld als aanvulling op de service: maak vooraf twee privébestanden
+met elk één code aan. Zorg dat de containergebruiker die bestanden kan lezen.
+Voeg de regels toe aan de **bestaande** `environment`- en `volumes`-secties:
+
+```yml
+    environment:
+      HUMAX_PIN_FILE: "/run/secrets/humax-pin"
+      WEB_ACCESS_CODE_FILE: "/run/secrets/web-code"
+    volumes:
+      - ./secrets/humax-pin:/run/secrets/humax-pin:ro
+      - ./secrets/web-code:/run/secrets/web-code:ro
+```
+
+Herstart na het wijzigen van een geheim bestand. Ontbrekende bestanden,
+ongeldige variabelen en conflicterende invoer verhinderen de start. De app
+stuurt de codes nooit terug via de instellingen-API. Docker beheert zelf
+volumes, apparaten, gebruikersrechten en netwerkmodus; die koppelingen
+wijzig je uitsluitend in Compose.
 
 ## Updates
 

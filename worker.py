@@ -11,7 +11,7 @@ import library as lib
 
 
 def run(end):
-    config = lib.CONFIG / "ftp.json"
+    config = lib.endpoint()
     signal.signal(signal.SIGALRM, humax.stop)
     signal.signal(signal.SIGTERM, humax.stop)
     signal.setitimer(signal.ITIMER_REAL, max(.01, end - time.time()))

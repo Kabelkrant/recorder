@@ -9,10 +9,11 @@ import sqlite3
 import time
 
 import humax
+import preferences as pref
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 CONFIG = Path(os.environ.get("CONFIG_DIR", "/config"))
-DEFAULTS = {"windows": [["01:00", "02:00"]], "cleanup": False, "encoder": "cpu"}
+DEFAULTS = pref.DEFAULTS
 
 
 @contextmanager
@@ -59,10 +60,28 @@ def put(key, value):
         c.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, json.dumps(value)))
 
 
-def options():
-    opts = dict(get("options", DEFAULTS))
-    opts["encoder"] = get("encoder", "cpu")
-    return opts
+def local_options():
+    stored = get("options", {})
+    encoder = get("encoder")
+    if encoder is not None:
+        stored["encoder"] = encoder
+    return {k: v for k, v in stored.items() if k in DEFAULTS}
+
+
+def options(stored=None):
+    result = DEFAULTS | (local_options() if stored is None else stored)
+    result.update({k: v for k, v in pref.OVERRIDES.items() if k in DEFAULTS})
+    return result
+
+
+def endpoint(opts=None):
+    opts = opts or options()
+    return humax.Endpoint(CONFIG / "ftp.json", opts["host"], opts["ftpPort"], pref.OVERRIDES.get("pin"))
+
+
+def configured(opts=None):
+    target = endpoint(opts)
+    return bool(target.host and (target.pin or target.config.is_file()))
 
 
 def safe(root, relative):
@@ -134,7 +153,8 @@ def observe(first, second, complete=False, now=None):
     seen = {str(p.with_suffix("")) for p in set(first) | set(second)}
     videos = [{p for p in scan if p.suffix.lower() == ".ts"} for scan in (first, second)]
     confirmed = bool(videos[0]) and videos[0] == videos[1]
-    cleanup = options()["cleanup"]
+    opts = options()
+    cleanup, days = opts["cleanup"], opts["days"]
     removed = []
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
@@ -147,7 +167,7 @@ def observe(first, second, complete=False, now=None):
             c.execute("UPDATE items SET missing=coalesce(missing,?),checks=checks+1 WHERE id=?",
                       (now, row["id"]))
             if (not cleanup or row["locked"] or row["checks"] < 1 or row["missing"] is None
-                    or now - row["missing"] < 7 * 86400 or row["proxy"] == "bezig"):
+                    or now - row["missing"] < days * 86400 or row["proxy"] == "bezig"):
                 continue
             state = manifest()
             if dict(managed(state)).get(row["path"]) != (row["source"], row["size"]):
@@ -167,4 +187,4 @@ def observe(first, second, complete=False, now=None):
             c.execute("DELETE FROM items WHERE id=?", (row["id"],))
             removed.append(row["title"])
     for title in removed:
-        log("Na zeven dagen verwijderd: " + title, "Opschoning")
+        log(f"Na bewaartermijn ({days} d) verwijderd: {title}", "Opschoning")

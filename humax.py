@@ -2,6 +2,7 @@
 """Alleen lezen op de Humax; één lokale kopie per opname."""
 import argparse
 import contextlib
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import fcntl
 import ftplib
@@ -23,6 +24,14 @@ DAYS = "Maandag Dinsdag Woensdag Donderdag Vrijdag Zaterdag Zondag".split()
 EXTENSIONS = {".ts", ".nts", ".hmt", ".thm"}
 
 
+@dataclass(frozen=True)
+class Endpoint:
+    config: Path
+    host: str
+    port: int = 21
+    pin: str | None = field(default=None, repr=False)
+
+
 class ActiveFTP(ftplib.FTP):
     def ntransfercmd(self, cmd, rest=None):
         # Beperk het bereik voor de retourverbinding en controleer de afzender.
@@ -42,7 +51,7 @@ class ActiveFTP(ftplib.FTP):
             if not response.startswith(("150", "125")):
                 raise ftplib.error_reply(response)
             data, peer = listener.accept()
-            if peer[0] != HOST:
+            if peer[0] != self.sock.getpeername()[0]:
                 data.close()
                 raise OSError("Onverwachte afzender op FTP-datapoort")
             data.settimeout(self.timeout)
@@ -51,16 +60,20 @@ class ActiveFTP(ftplib.FTP):
 
 @contextlib.contextmanager
 def connect(config):
-    if not HOST or IPv4Address(HOST).is_unspecified:
+    endpoint = config if isinstance(config, Endpoint) else Endpoint(config, HOST)
+    if not endpoint.host or IPv4Address(endpoint.host).is_unspecified:
         raise ValueError("Stel HUMAX_HOST in op het IPv4-adres van de tuner.")
-    if config.stat().st_mode & 0o077:
-        raise PermissionError("Beperk de rechten van ftp.json tot 0600")
-    user, password = json.loads(config.read_text())
+    if endpoint.pin is None:
+        if endpoint.config.stat().st_mode & 0o077:
+            raise PermissionError("Beperk de rechten van ftp.json tot 0600")
+        user, password = json.loads(endpoint.config.read_text())
+    else:
+        user, password = "HumaxFTP", endpoint.pin
     ftp = ActiveFTP(timeout=20)
     ftp.encoding = "utf-8"
     ftp.set_pasv(False)
     try:
-        ftp.connect(HOST)
+        ftp.connect(endpoint.host, endpoint.port)
         ftp.login(user, password)
         ftp.cwd("My Video")
         if ftp.pwd().rstrip("/") not in (ROOT, "/mnt/hd2/My Video"):

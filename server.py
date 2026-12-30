@@ -1,14 +1,16 @@
 """Webinterface, dagplanning en wachtrij. Start één instantie per catalogus."""
 from datetime import datetime, timedelta
-from ipaddress import IPv4Address, IPv4Network
+from ipaddress import IPv4Address
+import json
 import os
 from pathlib import Path
-import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 
 from flask import Flask, abort, jsonify, request, send_file, session
@@ -17,13 +19,11 @@ from waitress import serve
 import humax
 import library as lib
 import media
+import preferences as pref
 
 app = Flask(__name__)
-BIND = IPv4Address(os.environ.get("WEB_BIND", "127.0.0.1"))
-PORT = int(os.environ.get("WEB_PORT", "8045"))
-LAN = tuple(map(IPv4Network, ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 app.config.update(MAX_CONTENT_LENGTH=8192, SECRET_KEY=secrets.token_bytes(32),
-                  SESSION_COOKIE_NAME=f"recorder_{PORT}", SESSION_COOKIE_SAMESITE="Strict",
+                  SESSION_COOKIE_NAME="recorder", SESSION_COOKIE_SAMESITE="Strict",
                   SESSION_COOKIE_HTTPONLY=True, PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
                   SESSION_REFRESH_EACH_REQUEST=False)
 busy = threading.Lock()
@@ -31,6 +31,9 @@ activity = None
 
 
 def init_login():
+    if "access" in pref.OVERRIDES:
+        app.config["LOGIN_CODE"] = pref.OVERRIDES["access"]
+        return
     path = lib.CONFIG / "toegangscode.txt"
     if not path.exists():
         with path.open("x", encoding="ascii") as f:
@@ -39,14 +42,13 @@ def init_login():
     if path.is_symlink() or path.stat().st_mode & 0o077:
         raise PermissionError("Beperk de rechten van toegangscode.txt tot de eigenaar (0600).")
     code = path.read_text(encoding="ascii").strip()
-    if len(code) < 24:
-        raise ValueError("Ongeldige toegangscode.txt. Stop Recorder en verplaats het bestand.")
+    pref.validate("access", code)
     app.config["LOGIN_CODE"] = code
 
 
 @app.before_request
 def guard():
-    if not any(IPv4Address(request.remote_addr) in network for network in LAN):
+    if not any(IPv4Address(request.remote_addr) in network for network in pref.LAN):
         abort(403)
     if request.method == "POST" and (
         request.headers.get("Origin") not in ("http://" + request.host, "https://" + request.host)
@@ -99,9 +101,18 @@ def overview():
         items = [dict(r) for r in c.execute("""SELECT id,title,recorded,size,locked,missing,
                  source IS NOT NULL AS managed,proxy,codec,duration FROM items
                  WHERE proxy!='offline' ORDER BY recorded DESC""")]
-    return jsonify(items=items, activity=activity, configured=(lib.CONFIG / "ftp.json").exists(),
-                   tuner=humax.HOST, timezone=os.environ.get("TZ", "Europe/Amsterdam"),
-                   options=lib.options(), report=lib.get("diagnose"), qsv=media.qsv_available(),
+    stored = lib.local_options()
+    opts = lib.options(stored)
+    pin_set = "pin" in pref.LOCKS or (lib.CONFIG / "ftp.json").is_file()
+    local = set(stored) | {"access"}
+    if pin_set:
+        local.add("pin")
+    sources = {k: pref.LOCKS.get(k, "Lokaal" if k in local else "Standaard") for k in pref.NAMES}
+    running = app.config.get("LISTENER", (opts["bind"], opts["port"]))
+    return jsonify(items=items, activity=activity, configured=lib.configured(opts),
+                   options=opts, sources=sources, locked=pref.LOCKS, pin_set=pin_set,
+                   restart=running != (opts["bind"], opts["port"]),
+                   report=lib.get("diagnose"), qsv=media.qsv_available(),
                    video_test=lib.get("video_test"), free=shutil.disk_usage(lib.DATA).free)
 
 
@@ -111,48 +122,86 @@ def events():
         return jsonify([dict(r) for r in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 2000")])
 
 
-def valid_options(body):
-    windows = body.get("windows")
-    if (type(body.get("cleanup")) is not bool
-            or not isinstance(windows, list) or len(windows) > 24):
-        return False
-    for pair in windows:
-        if not isinstance(pair, list) or len(pair) != 2 or not all(
-                isinstance(t, str) and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", t) for t in pair):
-            return False
-    last = ""
-    for start, end in sorted(windows):
-        if start >= end or start < last:
-            return False
-        last = end
-    return True
+def changes(allowed):
+    body = request.get_json()
+    if not isinstance(body, dict) or not body or body.keys() - allowed:
+        abort(400, "Onbekende of ontbrekende instelling.")
+    for key, value in body.items():
+        if key in pref.LOCKS:
+            abort(409, f"{pref.LOCKS[key]} wordt beheerd via Docker.")
+        if key != "current":
+            try:
+                pref.validate(key, value)
+            except ValueError as exc:
+                abort(400, str(exc))
+    return body
+
+
+@app.errorhandler(400)
+@app.errorhandler(409)
+def invalid(error):
+    return error.description, error.code, {"Content-Type": "text/plain; charset=utf-8"}
+
+
+def save_private(name, content):
+    with tempfile.NamedTemporaryFile(mode="w", dir=lib.CONFIG, delete=False) as f:
+        temp = Path(f.name)
+        try:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+            temp.replace(lib.CONFIG / name)
+        finally:
+            temp.unlink(missing_ok=True)
 
 
 @app.post("/api/options")
 def settings():
-    body = request.get_json()
-    if not isinstance(body, dict) or not valid_options(body):
-        return "Kies geldige, niet-overlappende tijden binnen één dag.", 400
-    pin = body.get("pin")
-    if pin:
-        if not isinstance(pin, str) or not re.fullmatch("[0-9]{4}", pin):
-            return "Gebruik een pincode van vier cijfers.", 400
-        if not busy.acquire(False):
-            return "Wacht tot de huidige taak klaar is.", 409
-        try:
-            humax.save(lib.CONFIG / "ftp.json", ["HumaxFTP", pin])
-        finally:
-            busy.release()
-    lib.put("options", {"windows": body["windows"], "cleanup": body["cleanup"]})
+    body = changes({"host", "ftpPort", "pin", "minutes", "timezone", "windows", "days", "cleanup",
+                    "bind", "port"})
+    if not busy.acquire(False):
+        return "Wacht tot de huidige taak klaar is.", 409
+    try:
+        stored = lib.local_options()
+        stored.pop("encoder", None)
+        pin = body.pop("pin", None)
+        opts = lib.options(stored | body)
+        address = (opts["bind"], opts["port"])
+        if {"bind", "port"} & body.keys() and address != app.config.get("LISTENER"):
+            try:
+                with socket.socket() as sock:
+                    sock.bind(address)
+            except OSError:
+                return "Dit webadres of deze poort is op de server niet beschikbaar.", 400
+        if pin:
+            save_private("ftp.json", json.dumps(["HumaxFTP", pin]))
+        lib.put("options", stored | body)
+        if "timezone" in body:
+            pref.apply_timezone(opts["timezone"])
+    finally:
+        busy.release()
     lib.log("Instellingen opgeslagen.", "Systeem")
+    return "", 204
+
+
+@app.post("/api/access")
+def access():
+    body = changes({"access", "current"})
+    current = body.get("current")
+    if ("access" not in body or not isinstance(current, str) or not current.isascii()
+            or not secrets.compare_digest(current.strip(), app.config["LOGIN_CODE"])):
+        return "Controleer je huidige toegangscode.", 400
+    save_private("toegangscode.txt", body["access"] + "\n")
+    app.config["LOGIN_CODE"] = body["access"]
+    app.secret_key = secrets.token_bytes(32)
+    session.clear()
+    lib.log("Toegangscode gewijzigd. Alle sessies zijn beëindigd.", "Systeem")
     return "", 204
 
 
 @app.post("/api/video")
 def video_options():
-    body = request.get_json()
-    if not isinstance(body, dict) or body.get("encoder") not in ("auto", "cpu"):
-        return "Ongeldige videoinstelling.", 400
+    body = changes({"encoder"})
     lib.put("encoder", body["encoder"])
     lib.log("Intel Quick Sync met CPU-terugval" if body["encoder"] == "auto"
             else "Conversie via CPU ingesteld", "Video")
@@ -233,17 +282,19 @@ def manual(kind):
     tasks = {"diagnose": "Diagnose", "sync": "Handmatige synchronisatie", "video": "Videotest"}
     if kind not in tasks:
         abort(404)
-    if kind == "sync" and not (lib.CONFIG / "ftp.json").exists():
-        return "Vul eerst de FTP-pincode in bij Instellingen.", 400
-    if not launch(tasks[kind], time.time() + 3600):
+    opts = lib.options()
+    if kind == "sync" and not lib.configured(opts):
+        return "Stel eerst het Humax-adres en de FTP-pincode in.", 400
+    if not launch(tasks[kind], time.time() + opts["minutes"] * 60):
         return "Er loopt al een taak.", 409
     return "", 202
 
 
 def schedule(now):
-    if not (lib.CONFIG / "ftp.json").exists():
+    opts = lib.options()
+    if not lib.configured(opts):
         return
-    for start, stop in lib.options()["windows"]:
+    for start, stop in opts["windows"]:
         if start <= now.strftime("%H:%M") < stop:
             key = f"{now.date()} {start}"
             end = datetime.fromisoformat(f"{now.date()}T{stop}").timestamp()
@@ -266,17 +317,18 @@ def loop(video=False):
 
 
 if __name__ == "__main__":
-    if not any(BIND in network for network in LAN):
-        sys.exit("WEB_BIND vereist een specifiek intern IPv4-adres.")
-    if not 1024 <= PORT <= 65535:
-        sys.exit("Ongeldige WEB_PORT.")
-    if not humax.HOST or IPv4Address(humax.HOST).is_unspecified:
-        sys.exit("Stel HUMAX_HOST in op het IPv4-adres van de tuner.")
     os.umask(0o077)
     init_login()
     lib.init()
+    config = lib.options()
+    for key, value in config.items():
+        if key != "host" or value:
+            pref.validate(key, value)
+    pref.apply_timezone(config["timezone"])
+    app.config["LISTENER"] = (config["bind"], config["port"])
+    app.config["SESSION_COOKIE_NAME"] = f"recorder_{config['port']}"
     lib.index()
     lib.log("Humax gestart.", "Systeem")
     for video in (False, True):
         threading.Thread(target=loop, args=(video,), daemon=True).start()
-    serve(app, host=str(BIND), port=PORT, threads=8, max_request_body_size=8192)
+    serve(app, host=config["bind"], port=config["port"], threads=8, max_request_body_size=8192)

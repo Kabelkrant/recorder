@@ -54,6 +54,11 @@ Vervang de voorbeeldwaarden in `environment`:
 | `WEB_PORT` | Vrije lokale TCP-poort, standaard `8045` |
 | `TZ` | Lokale tijdzone voor de planning, standaard `Europe/Amsterdam` |
 
+Zie de [volledige lijst met variabelen](README.md#instellingen) voor
+planning, toegang, FTP-poort, bewaartermijn en video. Expliciete variabelen
+hebben voorrang. Laat een variabele weg als je het veld in de webinterface
+wilt wijzigen. De voorbeelden kiezen al een luisteradres voor LAN-toegang.
+
 Op Linux: controleer met `docker compose config --quiet` en start met
 `docker compose up -d`. Op Synology:
 
@@ -86,12 +91,14 @@ Er draait één conversie tegelijk. Dit kan tegelijk met Jellyfin belasting geve
 
 ## 3. Lokale HTTP-toegang
 
-Ga naar `http://<server-IP>:8045`. Bij de eerste start maakt Recorder een
-unieke code aan in `config/toegangscode.txt`. Open dit privébestand via
+Ga naar `http://<server-IP>:8045`. Zonder `WEB_ACCESS_CODE` of
+`WEB_ACCESS_CODE_FILE` maakt Recorder bij de eerste start een unieke
+code aan in `config/toegangscode.txt`. Open dit privébestand via
 de server of File Station en voer de code in op het aanmeldscherm. Deze
 code geeft volledige beheerrechten. Deel het bestand niet. De sessie
-verloopt na twaalf uur of bij herstart van de container. Om de code te
-vervangen: stop Recorder, verplaats het bestand naar een veilige privémap
+verloopt na twaalf uur of bij herstart van de container. Een lokale code
+wijzig je bij **Instellingen → Webserver**. Bij verlies van de lokale
+code: stop Recorder, verplaats het bestand naar een veilige privémap
 en start opnieuw. Opnames en instellingen blijven behouden.
 
 HTTP en FTP gebruiken geen versleuteling. Houd beide op een vertrouwd
@@ -103,7 +110,7 @@ Een eigen proxy mag HTTP of HTTPS aanbieden. Behoud de oorspronkelijke
 `WEB_HOSTNAME` en `TRUSTED_PROXY` uit de eerste versie vervallen. Controleer
 bij een upgrade je netwerktoegang en laat oude proxybeveiliging intact.
 
-De NAS opent FTP naar de Humax op TCP-poort 21. De Humax opent voor lijsten en
+De server opent FTP naar de Humax op `HUMAX_PORT` (standaard 21). De Humax opent voor lijsten en
 downloads verbindingen terug naar de NAS op TCP 51000–51031. Wanneer
 aanmelden lukt en `LIST` mislukt, controleer deze retourrichting. Geen
 poort hoeft vanaf internet bereikbaar te zijn.
@@ -118,7 +125,7 @@ poort hoeft vanaf internet bereikbaar te zijn.
    op. Kies **Rapport kopiëren** om de resultaten te delen. Het rapport bevat
    geen opnamenamen, inloggegevens of bestandsinhoud.
 3. Kies **Nu synchroniseren** en volg **Logboek**. Deze opdracht loopt
-   maximaal één uur vanaf het starten, ook buiten de planning. Na de twee
+   standaard maximaal één uur vanaf het starten (`MANUAL_SYNC_MINUTES`), ook buiten de planning. Na de twee
    inventarisaties (90 seconden ertussen) worden de nieuwste opnames eerst
    gekopieerd. De catalogus wordt na de synchronisatie bijgewerkt. Ook bij
    een onderbreking worden reeds voltooide downloads opnieuw geïnventariseerd.
@@ -140,11 +147,11 @@ poort hoeft vanaf internet bereikbaar te zijn.
 
 ## 5. Bewaren en herstellen
 
-Automatisch verwijderen staat aanvankelijk **uit**. Vergrendel eerst de
+Automatisch verwijderen staat standaard **uit**. Vergrendel eerst de
 opnames die je wilt bewaren. Schakel daarna desgewenst automatisch verwijderen
 in. De termijn begint bij de eerste bevestigde afwezigheid, ook wanneer
 opruimen nog uitstaat. De app verwijdert alleen bij een volgende geslaagde
-synchronisatie, minstens 168 uur later, met twee gelijke inventarisaties
+synchronisatie, na de ingestelde bewaartermijn (standaard 168 uur), met twee gelijke inventarisaties
 waarin nog andere opnames voorkomen. Een lege lijst, FTP-fout of ongelijke
 metingen leiden niet tot opruimen. Als je de allerlaatste opname op de
 Humax wist, blijft die lokale kopie dus staan tot er weer een betrouwbare

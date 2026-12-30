@@ -54,23 +54,33 @@
     <div class="line subsections">
       <button id="generalTab" aria-pressed="true">Algemeen</button>
       <button id="videoTab" aria-pressed="false">Videoconversie</button>
+      <button id="serverTab" aria-pressed="false">Webserver</button>
     </div>
+    <p id="managed" hidden>Velden met een Docker-variabele zijn alleen-lezen. Verwijder de variabele en maak de container opnieuw aan om de lokale instelling te gebruiken.</p>
+    <p id="restart" hidden></p>
     <div class="columns" id="generalSettings">
       <form id="options">
         <article>
           <h2>Humax iHDR-5200C</h2>
-          <p><span id="tuner"></span> · HumaxFTP · actieve FTP</p>
-          <label>FTP-pincode<input id="pin" type="password" maxlength="4" pattern="[0-9]{4}" inputmode="numeric" autocomplete="off"></label>
+          <p>HumaxFTP · actieve FTP</p>
+          <label>IP-adres Humax <small data-source="host"></small><input id="host" placeholder="IPv4-adres" inputmode="decimal"></label>
+          <label>FTP-poort <small data-source="ftpPort"></small><input id="ftpPort" type="number" min="1" max="65535" required></label>
+          <label>FTP-pincode <small data-source="pin"></small><input id="pin" type="password" maxlength="4" pattern="[0-9]{4}" inputmode="numeric" autocomplete="off"></label>
         </article>
         <article>
           <h2>Dagelijkse synchronisatie</h2>
-          <p>Kies tijden waarop de tuner aanstaat. Tijdzone: <span id="timezone"></span>.</p>
-          <div id="windows"></div>
-          <button type="button" id="add">+ Tijdvak toevoegen</button>
+          <label>Tijdzone <small data-source="timezone"></small><input id="timezone" required></label>
+          <p>Kies tijden waarop de tuner aanstaat. <small data-source="windows"></small></p>
+          <fieldset id="schedule">
+            <div id="windows"></div>
+            <button type="button" id="add">+ Tijdvak toevoegen</button>
+          </fieldset>
+          <label>Handmatige synchronisatie (minuten) <small data-source="minutes"></small><input id="minutes" type="number" min="2" max="1440" required></label>
         </article>
         <article>
           <h2>Bewaarbeleid</h2>
-          <label class="check"><input type="checkbox" id="cleanup"> Automatisch verwijderen na 7 dagen</label>
+          <label class="check"><input type="checkbox" id="cleanup"> Automatisch verwijderen <small data-source="cleanup"></small></label>
+          <label>Bewaartermijn (dagen) <small data-source="days"></small><input id="days" type="number" min="1" max="3650" required></label>
           <p>Alleen na twee geslaagde controles zonder de opname op de Humax. Dit wist het origineel, de bijbestanden en de proxy op de NAS. Vergrendelde en onbeheerde opnames blijven staan.</p>
         </article>
         <button class="accent">Wijzigingen opslaan</button>
@@ -81,14 +91,14 @@
         <button id="diagnose">Test uitvoeren</button>
         <pre id="report"></pre><button id="copy" hidden>Rapport kopiëren</button>
       </article>
-      <article><h2>Handmatig ophalen</h2><p>‘Nu synchroniseren’ start direct voor maximaal één uur, ook buiten de dagelijkse planning. Zet eerst de Humax aan.</p></article></aside>
+      <article><h2>Handmatig ophalen</h2><p>‘Nu synchroniseren’ start direct voor maximaal <span id="limit"></span> minuten, ook buiten de dagelijkse planning. Zet eerst de Humax aan.</p></article></aside>
     </div>
     <div class="columns" id="videoSettings" hidden>
       <form id="videoOptions">
         <article>
           <h2>360p-proxy’s</h2>
           <p>FFmpeg maakt per opname een MP4 met H.264 en, indien aanwezig, AAC-geluid. Standaard gebeurt dit op de CPU.</p>
-          <label class="check"><input type="checkbox" id="quickSync"> Intel Quick Sync gebruiken</label>
+          <label class="check"><input type="checkbox" id="quickSync"> Intel Quick Sync gebruiken <small data-source="encoder"></small></label>
           <p>Bij een ontbrekend apparaat of een fout met Quick Sync gaat Recorder verder op de CPU. De instelling geldt vanaf de volgende conversie.</p>
           <p id="device"></p>
           <button class="accent">Videoinstellingen opslaan</button>
@@ -100,6 +110,29 @@
         <button id="videoTest">Videotest starten</button>
         <pre id="videoResult" aria-live="polite"></pre>
       </article>
+    </div>
+    <div class="columns" id="serverSettings" hidden>
+      <form id="listener">
+        <article>
+          <h2>Lokale HTTP-toegang</h2>
+          <p>Een nieuw adres of poortnummer wordt actief na een herstart van de container.</p>
+          <label>IP-adres server <small data-source="bind"></small><input id="bind" inputmode="decimal" required></label>
+          <label>HTTP-poort <small data-source="port"></small><input id="port" type="number" min="1024" max="65535" required></label>
+          <button class="accent">Webserver opslaan</button>
+        </article>
+      </form>
+      <form id="accessForm" method="post">
+        <article>
+          <h2>Toegangscode <small data-source="access"></small></h2>
+          <p>Kies 24 tot 128 afdrukbare ASCII-tekens zonder spaties. Na wijziging moet iedereen opnieuw inloggen.</p>
+          <fieldset id="access">
+            <label>Huidige code<input id="currentCode" type="password" autocomplete="current-password" required></label>
+            <label>Nieuwe code<input id="newCode" type="password" autocomplete="new-password" minlength="24" maxlength="128" required></label>
+            <label>Herhaal de nieuwe code<input id="repeatCode" type="password" autocomplete="new-password" required></label>
+            <button class="accent">Toegangscode wijzigen</button>
+          </fieldset>
+        </article>
+      </form>
     </div>
   </section>
 </main>

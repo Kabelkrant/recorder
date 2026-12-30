@@ -64,7 +64,14 @@ article{padding:24px;margin-bottom:18px}
 article input,article select,article button,dialog button,dialog a{background:#101620;max-width:100%}
 article p{margin:7px 0 18px}
 .slot{margin-bottom:12px;flex-wrap:wrap}
-#pin{display:block;margin-top:8px}
+#settings label:not(.check){display:block;margin:16px 0}
+#settings label:not(.check) input{display:block;width:100%;margin-top:7px}
+#settings small{font-size:12px;overflow-wrap:anywhere}
+#settings small.managed,#restart{color:var(--mint)}
+#settings fieldset{margin:0;padding:0;min-width:0;border:0}
+#settings input:disabled,#settings button:disabled{opacity:.6;cursor:not-allowed}
+#settings .check{flex-wrap:wrap}
+#settings form{min-width:0}
 .check{margin-top:14px}
 .check input{accent-color:var(--mint);width:18px;min-height:18px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--mint)}

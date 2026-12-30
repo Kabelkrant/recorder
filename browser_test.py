@@ -2,6 +2,7 @@
 from playwright.sync_api import sync_playwright
 from test_container import ContainerTests
 import library as lib
+import preferences as pref
 
 
 def simulate(req_route):
@@ -18,6 +19,7 @@ def simulate(req_route):
 if __name__ == "__main__":
     test = ContainerTests()
     test.setUp()
+    pref.OVERRIDES, pref.LOCKS = pref.environment({"HUMAX_PORT":"2121","WEB_BIND":"127.0.0.1"})
     test.post("logout")
     errors = []
     try:
@@ -41,12 +43,20 @@ if __name__ == "__main__":
             page.select_option("#filter", "locked")
             page.wait_for_selector(".card")
             page.click("text=Instellingen")
+            assert page.locator("#ftpPort").is_disabled()
+            assert page.locator("#ftpPort").input_value() == "2121"
+            page.fill("#minutes", "45")
+            page.fill("#days", "20")
             page.click("#add")
             page.locator(".slot input").nth(2).fill("15:00")
             page.locator(".slot input").nth(3).fill("16:00")
             page.click("text=Wijzigingen opslaan")
             page.wait_for_selector("#toast")
             assert len(lib.options()["windows"]) == 2
+            assert lib.options()["minutes"] == 45 and lib.options()["days"] == 20
+            page.click("#serverTab")
+            assert page.locator("#bind").is_disabled()
+            assert page.locator("#port").is_enabled()
             page.click("#videoTab")
             page.check("#quickSync")
             with page.expect_response("**/api/video"):

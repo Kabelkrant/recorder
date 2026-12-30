@@ -7,5 +7,6 @@
 !media.py
 !server.py
 !start.py
+!preferences.py
 !static/
 !static/**

@@ -2,6 +2,8 @@ from datetime import datetime
 from pathlib import Path
 import shutil
 import re
+import secrets
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +12,7 @@ from unittest.mock import patch
 import humax
 import library as lib
 import media
+import preferences as pref
 import server
 
 
@@ -23,6 +26,9 @@ class ContainerTests(unittest.TestCase):
         self.addCleanup(mounts.stop)
         lib.DATA.mkdir()
         lib.CONFIG.mkdir()
+        env = patch.multiple(pref, OVERRIDES={}, LOCKS={})
+        env.start()
+        self.addCleanup(env.stop)
         lib.init()
         server.init_login()
         self.client = server.app.test_client()
@@ -38,7 +44,7 @@ class ContainerTests(unittest.TestCase):
         humax.save(lib.DATA / ".humax.json", {self.movie.stem: entry})
         lib.index()
         self.other = {Path("iets.ts"): (3, "Dec", "30", "20:45")}
-        lib.put("options", dict(lib.DEFAULTS, cleanup=True))
+        lib.put("options", {"cleanup": True})
 
     def post(self, path, body=None):
         return self.client.post("/api/" + path, base_url=self.address, json=body or {},
@@ -147,9 +153,21 @@ class ContainerTests(unittest.TestCase):
 
     def test_compose_documentation(self):
         project = Path(__file__).parent
-        examples = re.findall(r"```yaml\n(.*?)```", (project/"README.md").read_text(), re.S)
+        readme = (project / "README.md").read_text()
+        examples = re.findall(r"```yaml\n(.*?)```", readme, re.S)
         expected = [(project/name).read_text() for name in ("docker-compose.yml", "docker-compose.qsv.yml")]
         self.assertEqual(examples, expected)
+
+    def test_settings_coverage(self):
+        project = Path(__file__).parent
+        readme = (project / "README.md").read_text()
+        page = (project / "static/index.html").read_text()
+        self.assertEqual(set(pref.NAMES), set(pref.DEFAULTS) | pref.SECRETS)
+        self.assertEqual(set(pref.NAMES), set(re.findall(r'data-source="(\w+)"', page)))
+        for key, name in pref.NAMES.items():
+            self.assertIn(f"`{name}`", readme)
+            if key in pref.SECRETS:
+                self.assertIn(f"`{name}_FILE`", readme)
 
     def test_cpu_on_missing_device_and_failure(self):
         with lib.db() as c:
@@ -177,13 +195,127 @@ class ContainerTests(unittest.TestCase):
     def test_schedule(self):
         (lib.CONFIG / "ftp.json").touch()
         windows = [["01:00","02:00"],["14:30","15:00"]]
-        self.assertEqual(self.post("options", dict(lib.DEFAULTS, windows=windows)).status_code, 204)
+        self.assertEqual(self.post("options", {"host":"192.168.1.50", "windows":windows}).status_code, 204)
         with patch.object(server, "launch", return_value=True) as launch:
             for h,m in [(0,59),(1,0),(1,1),(2,0),(14,30),(14,35),(15,0)]:
                 server.schedule(datetime(2026,12,30,h,m))
             self.assertEqual(launch.call_count, 2)
         windows[1] = ["01:30","04:00"]
-        self.assertEqual(self.post("options", dict(lib.DEFAULTS, windows=windows)).status_code, 400)
+        self.assertEqual(self.post("options", {"windows":windows}).status_code, 400)
+
+    def test_environment_locks(self):
+        variables = {
+            "HUMAX_HOST":"192.168.1.22", "HUMAX_PORT":"2121",
+            "HUMAX_PIN":str(secrets.randbelow(10000)).zfill(4),
+            "WEB_BIND":"127.0.0.1", "WEB_PORT":"8050", "WEB_ACCESS_CODE":secrets.token_urlsafe(),
+            "TZ":"Europe/Brussels", "QUICK_SYNC":"true", "AUTO_DELETE":"false",
+            "MANUAL_SYNC_MINUTES":"120", "SYNC_WINDOWS":"01:00-03:00, 13:15-14:00",
+            "RETENTION_DAYS":"30",
+        }
+        pref.OVERRIDES, pref.LOCKS = pref.environment(variables)
+        self.assertEqual(set(pref.LOCKS),set(pref.NAMES))
+        data = self.get().json
+        self.assertTrue(data["configured"])
+        self.assertEqual(data["locked"], pref.NAMES)
+        self.assertEqual(data["options"]["windows"], [["01:00","03:00"],["13:15","14:00"]])
+        self.assertFalse(data["options"]["cleanup"])
+        self.assertEqual(data["options"]["encoder"],"auto")
+        self.assertTrue(pref.SECRETS.isdisjoint(data["options"]))
+        for key in pref.NAMES:
+            path = {"access":"access", "encoder":"video"}.get(key,"options")
+            self.assertEqual(self.post(path,{key:None}).status_code,409)
+        self.assertFalse((lib.CONFIG/"ftp.json").exists())
+        self.assertTrue(lib.get("options")["cleanup"])
+
+    def test_precedence_and_removal(self):
+        self.assertEqual(self.post("options", {"days":14}).status_code,204)
+        pref.OVERRIDES, pref.LOCKS = pref.environment({"RETENTION_DAYS":"45", "SYNC_WINDOWS":"off"})
+        self.assertEqual(lib.options()["days"],45)
+        self.assertEqual(lib.options()["windows"],[])
+        self.assertEqual(self.post("options", {"days":5,"minutes":30}).status_code,409)
+        self.assertEqual(lib.options()["minutes"],60)
+        self.assertEqual(self.post("options", {"minutes":30}).status_code,204)
+        pref.OVERRIDES, pref.LOCKS = pref.environment({})
+        self.assertEqual(lib.options()["days"],14)
+        self.assertEqual(lib.options()["minutes"],30)
+        self.assertEqual(lib.options()["windows"],[["01:00","02:00"]])
+
+    def test_environment_secrets_from_file(self):
+        path = lib.CONFIG / "input"
+        path.write_text(secrets.token_urlsafe()+"\n")
+        pref.OVERRIDES,pref.LOCKS = pref.environment({"WEB_ACCESS_CODE_FILE":str(path)})
+        server.init_login()
+        self.post("logout")
+        self.assertEqual(self.login().status_code,401)
+        self.assertEqual(self.post("login", {"code":path.read_text()}).status_code,204)
+        self.assertEqual(self.get().json["sources"]["access"],"WEB_ACCESS_CODE_FILE")
+        self.assertFalse(path.read_text().strip() in self.get().text)
+        path.write_text(str(secrets.randbelow(10000)).zfill(4)+"\n")
+        pref.OVERRIDES,pref.LOCKS = pref.environment({"HUMAX_PIN_FILE":str(path)})
+        self.assertTrue(lib.endpoint().pin == path.read_text().strip())
+        with self.assertRaises(ValueError):
+            pref.environment({"HUMAX_PIN_FILE":str(path),"HUMAX_PIN":path.read_text()})
+
+    def test_invalid_environment(self):
+        for name, value in [("HUMAX_HOST","example.org"), ("HUMAX_PORT","0"), ("TZ","bad/zone"),
+                            ("WEB_BIND","0.0.0.0"), ("WEB_PORT","80"), ("HUMAX_PIN",""),
+                            ("MANUAL_SYNC_MINUTES","1"), ("RETENTION_DAYS","-2"),
+                            ("QUICK_SYNC","yes"), ("AUTO_DELETE","1"),
+                            ("SYNC_WINDOWS","09:00-11:00,10:30-12:00")]:
+            with self.assertRaises(ValueError,msg=name):
+                pref.environment({name:value})
+
+    def test_manual_duration_and_ftp(self):
+        target = {"host":"192.168.1.30", "ftpPort":2121, "minutes":90,
+                  "pin":str(secrets.randbelow(10000)).zfill(4)}
+        self.assertEqual(self.post("options",target).status_code,204)
+        now = server.time.time()
+        with patch.object(server.time,"time",return_value=now), patch.object(server,"launch") as launch:
+            self.assertEqual(self.post("start/sync").status_code,202)
+            launch.assert_called_once_with("Handmatige synchronisatie",now+5400)
+        with patch.object(humax,"ActiveFTP") as client:
+            client.return_value.pwd.return_value=humax.ROOT
+            with humax.connect(lib.endpoint()):
+                client.return_value.connect.assert_called_once_with(target["host"],2121)
+                self.assertTrue(client.return_value.login.call_args.args[1] == target["pin"])
+        self.assertNotIn("pin",lib.get("options"))
+        self.assertEqual((lib.CONFIG/"ftp.json").stat().st_mode & 0o777,0o600)
+
+    def test_retention_configurable(self):
+        self.assertEqual(self.post("options", {"days":0}).status_code,400)
+        self.assertEqual(self.post("options", {"days":14}).status_code,204)
+        self.observe(1)
+        self.observe(14)
+        self.assertTrue(self.movie.exists())
+        self.observe(15)
+        self.assertFalse(self.movie.exists())
+
+    def test_web_address_and_port(self):
+        with patch.dict(server.app.config, LISTENER=("127.0.0.1",8045)):
+            self.assertEqual(self.post("options",{"bind":"0.0.0.0"}).status_code,400)
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1",0))
+                port=sock.getsockname()[1]
+                self.assertEqual(self.post("options",{"port":port}).status_code,400)
+            self.assertEqual(self.post("options",{"port":port}).status_code,204)
+            self.assertTrue(self.get().json["restart"])
+
+    def test_change_access(self):
+        code = secrets.token_urlsafe()
+        self.assertEqual(self.post("access",{"access":code}).status_code,400)
+        current=(lib.CONFIG/"toegangscode.txt").read_text()
+        self.assertEqual(self.post("access",{"current":current,"access":code}).status_code,204)
+        self.assertEqual(self.get().status_code,401)
+        server.init_login()
+        self.assertEqual(self.post("login",{"code":current}).status_code,401)
+        self.assertEqual(self.post("login",{"code":code}).status_code,204)
+        self.assertFalse(code in self.get().text)
+
+    def test_timezone(self):
+        with patch.object(pref,"apply_timezone") as apply:
+            self.assertEqual(self.post("options",{"timezone":"not/a/zone"}).status_code,400)
+            self.assertEqual(self.post("options",{"timezone":"Europe/Brussels"}).status_code,204)
+            apply.assert_called_once_with("Europe/Brussels")
 
     def test_concurrent(self):
         with server.busy:
