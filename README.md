@@ -18,6 +18,7 @@ maakt automatisch een lichte MP4-versie voor de browser.
 ## Functies
 
 - Meerdere dagelijkse tijdvakken of handmatig synchroniseren.
+- Compacte opnamelijst met miniaturen, tijd, datum, speelduur en bestandsgrootte.
 - Opnames zoeken, sorteren, filteren, afspelen en vergrendelen.
 - H.264 op 360p met AAC, miniaturen en optionele Intel Quick Sync-encoding.
 - Originele `.ts` voor VLC en de kleinere `.mp4` afzonderlijk downloaden.

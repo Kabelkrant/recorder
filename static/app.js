@@ -40,7 +40,8 @@ function openTab(next) {
 }
 
 function size(n) {
-  return (n/1e9).toLocaleString("nl-NL",{maximumFractionDigits:2})+" GB";
+  const [unit, scale] = n>=1e9 ? ["GB",1e9] : n>=1e6 ? ["MB",1e6] : n>=1e3 ? ["kB",1e3] : ["B",1];
+  return (n/scale).toLocaleString("nl-NL",{maximumFractionDigits:2})+" "+unit;
 }
 
 function show(item) {
@@ -60,37 +61,92 @@ function show(item) {
   if (ready) video.play().catch(() => {});
 }
 
-function card(item) {
-  const el = node("div", undefined, "card");
-  const preview = node("button", undefined, "preview");
-  preview.setAttribute("aria-label", "Open " + item.title);
-  preview.onclick = () => show(item);
-  if (item.proxy === "klaar") {
+const recordingTime = new Intl.DateTimeFormat("nl-NL",{hour:"2-digit",minute:"2-digit"});
+const recordingDate = new Intl.DateTimeFormat("nl-NL",{day:"2-digit",month:"2-digit",year:"numeric"});
+
+function recordingRow(item) {
+  const el = node("li", undefined, "recording");
+  el.dataset.id = item.id;
+  const open = node("button", undefined, "open-recording");
+  open.setAttribute("aria-label", "Open " + item.title);
+  open.onclick = () => show(item);
+
+  const ready = item.proxy === "klaar";
+  const thumb = node("span", undefined, "thumbnail");
+  thumb.setAttribute("aria-hidden", "true");
+  if (ready) {
     const image = node("img");
     image.alt = "";
     image.loading = "lazy";
     image.src = `/media/${item.id}/poster`;
     image.onerror = () => image.remove();
-    const icon = node("span");
-    icon.innerHTML = '<svg viewBox="0 0 24 24"><path d="M5 3l15 9-15 9z"/></svg>';
-    preview.append(image, icon, node("strong","360p"), node("small", Math.ceil(item.duration/60)+" min"));
+    thumb.innerHTML = '<svg viewBox="0 0 24 24" class="play"><path d="M6 4l13 8-13 8z"/></svg>';
+    thumb.prepend(image);
   } else {
-    preview.append(node("span", {bezig:"Proxy maken…",wachtrij:"In wachtrij",fout:"Conversie mislukt"}[item.proxy]));
+    thumb.innerHTML = '<svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 5v14M18 5v14M2 10h4m12 0h4M2 14h4m12 0h4"/></svg>';
   }
+
+  const info = node("span", undefined, "recording-info");
+  const title = node("strong", item.title, "recording-title");
+  title.title = item.title;
+  const meta = node("span", undefined, "recording-meta");
+  meta.id = "meta-"+item.id;
+  open.setAttribute("aria-describedby", meta.id);
+  const date = new Date(item.recorded);
+  const when = node("time");
+  when.append(node("span",recordingTime.format(date)),node("span",recordingDate.format(date)));
+  when.dateTime = item.recorded;
+  meta.append(when);
+  if (ready) {
+    const duration = item.duration<60 ? Math.max(1,Math.round(item.duration))+" sec" : Math.ceil(item.duration/60)+" min";
+    meta.append(node("span", duration, "duration"));
+  } else {
+    const status = {bezig:"Proxy maken…",wachtrij:"In wachtrij",fout:"Conversie mislukt"};
+    meta.append(node("span", status[item.proxy], item.proxy==="fout" ? "warning" : ""));
+  }
+  meta.append(node("span",size(item.size),"file-size"));
+  if (item.missing) {
+    const warning = node("span","Ontbreekt op Humax sinds ","warning");
+    warning.append(node("time",recordingDate.format(new Date(item.missing*1000))));
+    meta.append(warning);
+  }
+  if (!item.managed) {
+    const local = node("span","Lokaal");
+    local.append(node("span"," · blijft bewaard","retention-note"));
+    local.title = "Deze lokale opname blijft bewaard";
+    meta.append(local);
+  }
+  info.append(title, meta);
+  open.append(thumb, info);
+  if (ready) {
+    const quality = node("span","360p","quality");
+    quality.title = "Resolutie van de afspeelversie";
+    open.append(quality);
+  }
+
   const lock = node("button", undefined, "lock" + (item.locked ? " locked":""));
   lock.title = item.locked ? "Ontgrendelen" : "Vergrendelen";
-  lock.setAttribute("aria-label", lock.title);
-  lock.innerHTML = '<svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M12 15v2M7 10V7a5 5 0 0 1 10 0'+(item.locked?"v3":"")+'"/></svg>';
+  lock.setAttribute("aria-label", lock.title+": "+item.title);
+  const shackle = item.locked ? "M7 10V7a5 5 0 0 1 10 0v3" : "M7 10V7a5 5 0 0 1 9.6-2";
+  lock.innerHTML = `<svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M12 15v2${shackle}"/></svg>`;
   lock.onclick = () => {
     if (item.locked && item.missing && !confirm("Deze opname ontbreekt op de Humax. Na ontgrendelen kan hij bij de volgende controle verdwijnen. Doorgaan?")) return;
     post(`items/${item.id}/${item.locked?"unlock":"lock"}`);
   };
-  const date = new Date(item.recorded).toLocaleString("nl-NL",{dateStyle:"medium",timeStyle:"short"});
-  el.append(preview, lock, node("h2",item.title), node("p",`${date} · ${size(item.size)}`));
-  if (item.missing) el.append(node("p","Ontbreekt op Humax sinds "+new Date(item.missing*1000).toLocaleDateString("nl-NL"),"warning"));
-  if (!item.managed) el.append(node("p","Lokale opname · blijft bewaard"));
+  el.append(open, lock);
   return el;
 }
+
+$("recordings").onkeydown = event => {
+  if (!["ArrowUp","ArrowDown"].includes(event.key)) return;
+  const row = event.target.closest(".recording");
+  if (!row) return;
+  const next = event.key==="ArrowUp" ? row.previousElementSibling : row.nextElementSibling;
+  if (next) {
+    event.preventDefault();
+    next.querySelector(event.target.matches(".lock") ? ".lock" : ".open-recording").focus();
+  }
+};
 
 function render() {
   if (!state) return;
@@ -101,7 +157,14 @@ function render() {
   const items = state.items.filter(filters[$("filter").value])
     .filter(i=>i.title.toLowerCase().includes($("search").value.toLowerCase().trim())).sort(sorts[$("sort").value]);
   $("count").textContent = items.length;
-  $("grid").replaceChildren(...items.map(card));
+  const active = document.activeElement;
+  const focused = active.closest(".recording");
+  const rows = items.map(recordingRow);
+  $("recordings").replaceChildren(...rows);
+  if (focused) {
+    const row = rows.find(r=>r.dataset.id===focused.dataset.id);
+    row?.querySelector(active.matches(".lock") ? ".lock" : ".open-recording").focus({preventScroll:true});
+  }
   $("empty").hidden = !!items.length;
   $("emptyTitle").textContent = state.items.length ? "Geen resultaten" : "Nog geen opnames";
   $("emptyNote").textContent = state.items.length ? "Pas je zoekopdracht of filter aan." :

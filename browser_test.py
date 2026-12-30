@@ -29,22 +29,51 @@ if __name__ == "__main__":
             page.set_default_timeout(4000)
             page.route("**/*", simulate)
             page.on("pageerror", lambda e: errors.append(str(e)))
+            # Eén afspeelbare rij met een kleine testafbeelding en één rij in de wachtrij.
+            poster = lib.DATA / "preview.jpg"
+            poster.write_bytes(page.screenshot(type="jpeg",clip={"x":0,"y":0,"width":160,"height":90}))
+            proxy = lib.DATA / "preview.mp4"
+            proxy.write_bytes(b"test")
+            lib.finish(lib.claim(), {".mp4":proxy,".jpg":poster}, "CPU", 7200)
+            (lib.DATA / ("Lang programma " * 8 + "_20261229_1200.ts")).write_bytes(b"test")
+            lib.index()
             page.goto(test.address)
             page.fill("#code", (lib.CONFIG / "toegangscode.txt").read_text().strip())
             page.click("form button")
             with page.expect_response("**/api/start/scan") as scan:
                 page.get_by_role("button", name="Vernieuw", exact=True).click()
             assert scan.value.status == 202
-            page.click(".lock")
+            rows = page.locator("#recordings > li")
+            page.wait_for_function("document.querySelector('.thumbnail img')?.naturalWidth > 0")
+            assert rows.count() == 2
+            assert "120 min" in rows.first.inner_text()
+            assert "In wachtrij" in rows.last.inner_text()
+            for width in (1280, 375):
+                page.set_viewport_size({"width":width,"height":810})
+                first, second = rows.first.bounding_box(), rows.last.bounding_box()
+                thumb = rows.first.locator(".thumbnail").bounding_box()
+                title = rows.first.locator(".recording-title").bounding_box()
+                assert first["y"] + first["height"] <= second["y"] + 1
+                assert thumb["width"] <= 112 and thumb["x"] + thumb["width"] < title["x"]
+                assert page.evaluate("document.body.scrollWidth") <= width
+            page.set_viewport_size({"width":1280,"height":810})
+            rows.first.locator(".lock").click()
             page.wait_for_selector(".locked")
-            page.click(".preview")
+            assert not page.locator("dialog").is_visible()
+            rows.first.locator(".open-recording").focus()
+            page.keyboard.press("ArrowDown")
+            assert rows.last.locator(".open-recording").evaluate("el=>el===document.activeElement")
+            page.keyboard.press("Enter")
+            page.wait_for_selector("dialog[open]")
+            page.click("#close")
+            rows.first.locator(".recording-title").click()
             page.wait_for_selector("dialog[open]")
             page.click("#close")
             page.fill("#search", "onbekend")
             page.wait_for_selector("#empty")
             page.fill("#search", "")
             page.select_option("#filter", "locked")
-            page.wait_for_selector(".card")
+            assert rows.count() == 1
             page.click("text=Instellingen")
             assert page.locator("#ftpPort").is_disabled()
             assert page.locator("#ftpPort").input_value() == "2121"

@@ -227,8 +227,10 @@ dan hostnetwerk. Geen poort hoeft vanaf internet bereikbaar te zijn.
    inventarisaties (90 seconden ertussen) worden de nieuwste opnames eerst
    gekopieerd. De catalogus wordt na de synchronisatie bijgewerkt. Ook bij
    een onderbreking worden reeds voltooide downloads opnieuw geïnventariseerd.
-4. Een MP4 en miniatuur worden automatisch aangemaakt. Klik op een opname
-   om de proxy te bekijken of te downloaden. **Origineel voor VLC** levert
+4. Recorder maakt een MP4 en miniatuur. Klik op de miniatuur of op de regel
+   ernaast om een opname te openen. Met **↑** en **↓** ga je door de lijst,
+   met **Enter** open je de geselecteerde opname. Het slotje rechts bedien
+   je apart. **Origineel voor VLC** levert
    de ongewijzigde `.ts`. De browser speelt de 360p-versie. De eerste
    audiostream wordt naar AAC omgezet indien aanwezig. Extra geluidssporen
    en ondertiteling blijven alleen in het origineel. Bij een conversiefout
