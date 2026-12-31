@@ -159,6 +159,9 @@ def overview():
         if r["proxy"] == "klaar" and r["hls"]:
             item["hls"] = r["hls"]
         fields = program_fields(r)
+        title = fields.get("title")
+        if isinstance(title, str) and title.strip():
+            item["title"] = title.strip()
         channel = fields.get("channel")
         if isinstance(channel, str) and channel.strip():
             item["channel"] = channel.strip()

@@ -227,7 +227,9 @@ de NAS-schijven in rust kunnen gaan. Zie [bestandsbeheer en herstel](INSTALLATIE
 
 ### Opname-informatie
 
-De opnamelijst toont en sorteert op de geplande start uit de programmagids.
+De opnamelijst gebruikt de programmatitel uit de Humax-metadata, ook bij
+zoeken en sorteren. Ontbreekt de titel, dan gebruikt Recorder de bestandsnaam.
+De lijst toont en sorteert standaard op de geplande start uit de programmagids.
 Ontbreekt die, dan gebruikt Recorder de opnametijd. De werkelijke start van
 de opname staat bij **ⓘ → Programma** als de Humax die heeft opgeslagen.
 

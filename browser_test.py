@@ -64,6 +64,11 @@ if __name__ == "__main__":
             rows = page.locator("#recordings > li")
             expect(rows.first.locator("img")).to_have_js_property("naturalWidth",160)
             assert rows.count() == 2
+            page.fill("#search","café")
+            expect(rows).to_have_count(1)
+            expect(rows.first.locator(".recording-title")).to_have_text("Café <test>")
+            expect(rows.first.locator(".recording-title test")).to_have_count(0)
+            page.fill("#search","")
             for selector in ("main","header .bar"):
                 rect = page.locator(selector).bounding_box()
                 assert rect["width"] == 1120 and rect["x"] == 80
@@ -121,7 +126,7 @@ if __name__ == "__main__":
             expect(rows.last.locator(".warning")).to_have_count(0)
             page.select_option("#filter", "missing")
             expect(rows).to_have_count(1)
-            expect(rows.first.locator(".recording-title")).to_have_text("Film")
+            expect(rows.first.locator(".recording-title")).to_have_text("Café <test>")
             server.watch.reset_samples()
             page.evaluate("refresh()")
             expect(rows).to_have_count(0)
@@ -284,6 +289,7 @@ if __name__ == "__main__":
             page.click("#close")
             rows.first.locator(".recording-title").click()
             page.wait_for_selector("dialog[open]")
+            expect(page.locator("#name")).to_have_text("Café <test>")
             proxy_link = page.get_by_role("link", name="Download proxy", exact=True)
             original_link = page.get_by_role("link", name="Download origineel", exact=True)
             assert proxy_link.get_attribute("href").endswith("/proxy")

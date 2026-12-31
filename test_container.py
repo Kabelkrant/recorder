@@ -90,6 +90,8 @@ class ContainerTests(unittest.TestCase):
         lib.downloaded(str(self.movie.relative_to(lib.DATA)), self.number)
         meta = sc.read(self.movie)
         self.assertEqual(meta["program"]["fields"]["title"], "Café <test>")
+        self.assertEqual(meta["title"], "Film")
+        self.assertEqual(self.get().json["items"][0]["title"], "Café <test>")
         self.assertEqual(meta["local"], original["local"])
         self.assertNotIn("program", self.get().json["items"][0])
         with patch.object(lib.hmt, "read") as read, patch.object(sc, "write") as write:
@@ -105,6 +107,7 @@ class ContainerTests(unittest.TestCase):
         lib.index()
         self.assertEqual(self.get(endpoint).json["fields"], {})
         item, = self.get().json["items"]
+        self.assertEqual(item["title"], "Film")
         self.assertNotIn("channel", item)
         self.assertNotIn("channelNumber", item)
         self.assertIsNone(item["duration"])
@@ -118,6 +121,19 @@ class ContainerTests(unittest.TestCase):
         for kind in ("program", "media", "proxy"):
             self.assertEqual(self.get(f"/api/items/{self.number}/info/{kind}").status_code, 401)
 
+    def test_list_title_fallback(self):
+        data = hmt_example()
+        data[0x43E] = 0
+        path = self.movie.with_suffix(".hmt")
+        path.write_bytes(data)
+        lib.index()
+        self.assertEqual(lib.overview()[0]["title"], "Testfilm")
+        data[0x29A:0x29A+8] = b" " * 8
+        path.write_bytes(data + b"\0")
+        lib.index()
+        self.assertEqual(lib.overview()[0]["title"], "Film")
+        self.assertEqual(lib.overview()[0]["channel"], "Test HD")
+
     def test_scheduled_start_across_midnight(self):
         film = lib.DATA / "Nachtfilm_20261230_2358.ts"
         film.write_bytes(b"test")
@@ -128,7 +144,7 @@ class ContainerTests(unittest.TestCase):
         lib.index()
         with patch.object(sc, "read", side_effect=AssertionError), patch.object(lib.hmt, "read", side_effect=AssertionError):
             first, second, _ = self.get().json["items"]
-        self.assertEqual(first["title"], "Nachtfilm")
+        self.assertEqual(first["title"], "Café <test>")
         self.assertEqual(first["scheduledLocal"], "2026-12-31T00:01:00")
         self.assertEqual(first["recorded"], "2026-12-30T23:58:00")
         self.assertEqual(second["title"], "Nieuws")
@@ -140,6 +156,7 @@ class ContainerTests(unittest.TestCase):
         lib.index()
         news, film_item, _ = lib.overview()
         self.assertEqual(news["title"], "Nieuws")
+        self.assertEqual(film_item["title"], "Café <test>")
         self.assertNotIn("scheduledLocal", film_item)
         self.assertEqual(film_item["recorded"], first["recorded"])
 

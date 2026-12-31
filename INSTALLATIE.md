@@ -431,6 +431,12 @@ eerdere pogingen en het maken van de miniatuur.
 
 ### Opname-informatie
 
+De opnamelijst en de speler tonen de programmatitel uit de `.hmt`. Ontbreekt
+de gidstitel, dan gebruikt Recorder de opnametitel uit datzelfde bestand.
+Zonder bruikbare titel of zolang de metadata nog niet zijn gedownload, zie
+je de titel uit de bestandsnaam. Zoeken en sorteren op titel volgen de
+weergegeven naam. De bestandsnamen en mapindeling blijven ongewijzigd.
+
 Onder de titel staan de starttijd, datum (dag/maand), speelduur en, indien
 bekend, de zendernaam. Beweeg de muis over de tijd of
 datum om ook het jaar te zien. Tot de conversie klaar is, gebruikt Recorder
@@ -446,8 +452,7 @@ Klik rechts bij een opname op **ⓘ**. Gebruik de tabbladen of de pijltjes
   De tijden volgen de tijdzone van Recorder. De lijst gebruikt **Geplande start**
   voor de tijd, datum en sortering. Zonder gidsinformatie zie je de opnametijd.
   De geplande start komt uit de programmagids en kan bij uitloop afwijken
-  van het daadwerkelijke begin. De titel, speelduur en mapindeling blijven
-  ongewijzigd.
+  van het daadwerkelijke begin.
 - **Media** toont de analyse van de originele `.ts`, met onder meer
   bestandsgrootte, speelduur, codec, resolutie, framerate, beeldverhouding,
   beeldopbouw, bitrate, geluidssporen en ondertiteling als die bekend zijn.

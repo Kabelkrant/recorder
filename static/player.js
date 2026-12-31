@@ -53,6 +53,7 @@ function updatePlayer() {
     $("player").close();
     return;
   }
+  if (current.title!==item.title) $("name").textContent = item.title;
   current = item;
   $("ts").hidden = !!item.incoming;
   if (item.incoming) $("ts").removeAttribute("href");

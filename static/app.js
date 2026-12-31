@@ -112,7 +112,8 @@ function updateMeters() {
 function incomingVideo() {
   const {download,conversion} = state;
   if (!download || !conversion?.incoming || conversion.id!==download.id) return null;
-  const {id,title,recorded,size} = download;
+  const {id,recorded,size} = download;
+  const title = state.items.find(i=>i.id===id)?.title || download.title;
   return {id,title,recorded,size,proxy:"bezig",incoming:true,managed:true,poster:conversion.poster};
 }
 
