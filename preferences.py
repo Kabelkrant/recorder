@@ -53,7 +53,7 @@ def validate(key, value):
             return
         if key == "pin" and re.fullmatch("[0-9]{4}", value):
             return
-        if key == "access" and re.fullmatch(r"[!-~]{24,128}", value):
+        if key == "access" and re.fullmatch(r"[!-~]{8,128}", value):
             return
         if key == "timezone":
             try:

@@ -63,6 +63,11 @@ if __name__ == "__main__":
             rows = page.locator("#recordings > li")
             expect(rows.first.locator("img")).to_have_js_property("naturalWidth",160)
             assert rows.count() == 2
+            for selector in ("main","header .bar"):
+                rect = page.locator(selector).bounding_box()
+                assert rect["width"] == 1120 and rect["x"] == 80
+            assert "10 B" not in rows.first.locator(".recording-meta").inner_text()
+            assert "4 B" not in rows.last.locator(".recording-meta").inner_text()
             planned = rows.first.locator(".recording-meta > time")
             expect(planned).to_have_attribute("title", "Geplande start")
             expect(planned.locator("span")).to_have_text(["22:00", "29-12-2026"])
@@ -96,6 +101,8 @@ if __name__ == "__main__":
                 for text in ("1920 × 1080","640 × 360","Café <test>"):
                     page.keyboard.press("ArrowRight")
                     expect(panel).to_contain_text(text)
+                    if text.startswith("1920"):
+                        expect(panel).to_contain_text("10 B")
                     assert dialog.evaluate("el=>el.scrollWidth<=el.clientWidth")
             page.keyboard.press("Escape")
             expect(rows.first.locator(".info")).to_be_focused()
@@ -251,6 +258,7 @@ if __name__ == "__main__":
             page.select_option("#filter", "locked")
             assert rows.count() == 1
             page.click("text=Instellingen")
+            expect(page.locator("#diagnose")).to_be_hidden()
             page.fill("#host", "192.168.1.50")
             assert page.locator("#ftpPort").is_disabled()
             assert page.locator("#ftpPort").input_value() == "2121"
@@ -291,7 +299,15 @@ if __name__ == "__main__":
             page.click("#serverTab")
             assert page.locator("#bind").is_disabled()
             assert page.locator("#port").is_enabled()
+            for field in ("#newCode", "#repeatCode"):
+                page.fill(field, secrets.token_urlsafe(6)[:7])
+                assert not page.locator(field).evaluate("el=>el.checkValidity()")
+                page.fill(field, secrets.token_urlsafe(6))
+                assert page.locator(field).evaluate("el=>el.checkValidity()")
+                page.fill(field, "")
             page.click("#videoTab")
+            expect(page.locator("#videoTest")).to_be_hidden()
+            expect(page.locator("#benchmark")).to_be_hidden()
             page.select_option("#encoder", "auto")
             page.select_option("#speed", "2")
             page.select_option("#audio", "fast")
@@ -305,6 +321,20 @@ if __name__ == "__main__":
                 page.click("#videoOptions button")
             assert lib.options()["encoder"] == "required"
             assert not lib.options()["automatic"]
+            page.get_by_role("button", name="Diagnose", exact=True).click()
+            expect(page.locator("#diagnoseTab")).to_have_attribute("aria-pressed","true")
+            expect(page.locator("#videoOptions")).to_be_hidden()
+            with patch.object(media,"diagnose",side_effect=lambda:lib.put("diagnose",{"FTP":"Test voltooid"})):
+                with page.expect_response("**/api/start/diagnose") as started:
+                    page.click("#diagnose")
+                assert started.value.status==202
+                expect(page.locator("#report")).to_contain_text("Test voltooid",timeout=7000)
+                expect(page.locator("#copy")).to_be_visible()
+            with patch.object(media,"test_video",side_effect=lambda:lib.put("video_test",{"CPU":"Geslaagd"})):
+                with page.expect_response("**/api/start/video") as started:
+                    page.click("#videoTest")
+                assert started.value.status==202
+                expect(page.locator("#videoResult")).to_contain_text("Geslaagd",timeout=7000)
             result = {"time":"2026-12-31T12:00:00","rows":[
                 {"route":"Intel Quick Sync","method":"Veld via CPU","height":540,"audio":"AAC snel",
                  "cpu":1.5,"load":75,"speed":3,"perHour":900,"size":800000},
@@ -315,6 +345,11 @@ if __name__ == "__main__":
                 page.wait_for_selector("#benchRows tr",timeout=7000)
             assert "540p25" in page.inner_text("#benchRows") and "75%" in page.inner_text("#benchRows")
             assert "Mislukt" in page.inner_text("#benchRows")
+            for width in (1120,801,600,375,320):
+                page.set_viewport_size({"width":width,"height":810})
+                assert page.evaluate("document.body.scrollWidth") <= width
+            page.set_viewport_size({"width":1280,"height":810})
+            page.click("#videoTab")
             old = test.old_movie(".recorder-abc12_34")
             page.click("#findOld")
             page.wait_for_selector("#removeOld")

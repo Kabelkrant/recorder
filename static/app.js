@@ -191,11 +191,9 @@ function recordingRow(item) {
     const status = {wachtrij:"In wachtrij",fout:"Conversie mislukt"};
     meta.append(node("span", status[item.proxy], item.proxy==="fout" ? "warning" : ""));
   }
-  meta.append(node("span",size(item.size),"file-size"));
   if (item.remote) {
     const labels={measuring:"Stabiliteit controleren",growing:"Wordt opgenomen",queued:"Wacht op download"};
-    const extra=item.proxy==="remote" ? "" : ` · ${size(item.remoteSize)} op Humax`;
-    meta.append(node("span",labels[item.remote]+extra,item.remote));
+    meta.append(node("span",labels[item.remote],item.remote));
   }
   if (item.missing) {
     const warning = node("span","Ontbreekt op Humax sinds ","warning");
@@ -261,7 +259,7 @@ function render() {
   for (const remote of state.tuner.pending) {
     if (remote.id===job?.id) continue;
     const local=byId.get(remote.id);
-    byId.set(remote.id,local ? {...local,remote:remote.remote,remoteSize:remote.size} :
+    byId.set(remote.id,local ? {...local,remote:remote.remote} :
       {...remote,proxy:"remote",managed:true});
   }
   if (job && !byId.has(job.id)) byId.set(job.id,{...job,proxy:"download",managed:true});
@@ -424,7 +422,7 @@ async function refresh() {
     $("pin").placeholder=state.pin_set ? "Ingesteld" : "Vier cijfers";
     $("scan").disabled=$("diagnose").disabled=$("videoTest").disabled=!!state.activity;
     syncButton();
-    $("device").textContent=state.qsv ? "Renderapparaat toegankelijk. Controleer de werking met de videotest." :
+    $("device").textContent=state.qsv ? "Intel-renderapparaat toegankelijk." :
       "Geen toegang tot /dev/dri/renderD128. Bij verplichte hardware kan Recorder geen nieuwe proxy maken.";
     $("videoResult").textContent=state.activity==="Videotest" ? "Test loopt…" : state.video_test ?
       [state.video_test.tijd,...Object.entries(state.video_test).filter(([k])=>k!=="tijd")
@@ -432,8 +430,8 @@ async function refresh() {
     tunerStatus();
     $("disk").textContent=size(state.free)+" vrij";
     $("disk").title="Gemeten bij de laatste download, bibliotheekscan of videoconversie";
-    $("report").textContent=state.report ? JSON.stringify(state.report,null,2) : "";
-    $("copy").hidden=!state.report;
+    $("report").textContent=state.activity==="Diagnose" ? "Diagnose loopt…" : state.report ? JSON.stringify(state.report,null,2) : "";
+    $("copy").hidden=state.activity==="Diagnose" || !state.report;
     const fingerprint=JSON.stringify([state.items,state.configured,state.download?.id,state.tuner.pending]);
     if (previous!==fingerprint) { render(); previous=fingerprint; }
     else updateMeters();
@@ -499,7 +497,7 @@ $("removeOld").onclick=async()=>{
   })) $("oldCount").textContent="Zoek opnieuw om de actuele lijst te bekijken.";
   $("findOld").disabled=false;
 };
-const sections=["general","video","server"];
+const sections=["general","video","server","diagnose"];
 for (const section of sections) {
   $(section+"Tab").onclick=()=>{
     for (const id of sections) {

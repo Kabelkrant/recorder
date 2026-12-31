@@ -1078,7 +1078,7 @@ runpy.run_module('worker', run_name='__main__')
 
     def test_environment_secrets_from_file(self):
         path = lib.CONFIG / "input"
-        path.write_text(secrets.token_urlsafe()+"\n")
+        path.write_text(secrets.token_urlsafe(6)+"\n")
         pref.OVERRIDES,pref.LOCKS = pref.environment({"WEB_ACCESS_CODE_FILE":str(path)})
         server.init_login()
         self.post("logout")
@@ -1206,10 +1206,21 @@ runpy.run_module('worker', run_name='__main__')
             self.assertEqual(self.post("options",{"port":port}).status_code,204)
             self.assertTrue(self.get().json["restart"])
 
+    def test_access_length(self):
+        code = secrets.token_urlsafe(96)
+        for value in (code[:7],code+"!",code[:7]+" ",code[:7]+"é"):
+            with self.assertRaises(ValueError):
+                pref.environment({"WEB_ACCESS_CODE":value})
+        for length in (8,128):
+            values, _ = pref.environment({"WEB_ACCESS_CODE":code[:length]})
+            self.assertEqual(len(values["access"]),length)
+
     def test_change_access(self):
-        code = secrets.token_urlsafe()
+        code = secrets.token_urlsafe(6)
         self.assertEqual(self.post("access",{"access":code}).status_code,400)
         current=(lib.CONFIG/"toegangscode.txt").read_text()
+        self.assertGreaterEqual(len(current.strip()), 24)
+        self.assertEqual(self.post("access",{"current":current,"access":code[:7]}).status_code,400)
         self.assertEqual(self.post("access",{"current":current,"access":code}).status_code,204)
         self.assertEqual(self.get().status_code,401)
         server.init_login()

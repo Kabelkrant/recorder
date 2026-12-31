@@ -19,7 +19,7 @@ maakt automatisch een lichte MP4-versie voor de browser.
 - Iedere drie minuten controleren op nieuwe en groeiende opnames. Je kunt
   het interval wijzigen, de synchronisatie pauzeren of handmatig synchroniseren.
   Een uitgeschakelde Humax veroorzaakt geen logboekmeldingen.
-- Compacte opnamelijst met miniaturen, tijd, datum, speelduur en bestandsgrootte.
+- Compacte opnamelijst met miniaturen, tijd, datum en speelduur.
 - Opnames zoeken, sorteren, filteren, afspelen en vergrendelen.
 - Informatie per opname: Humax-programmagids, technische gegevens van het
   origineel en van de proxy.
@@ -116,11 +116,11 @@ of [download het volledige Quick Sync-voorbeeld](https://raw.githubusercontent.c
       - /dev/dri/renderD128:/dev/dri/renderD128
 ```
 
-1. Start de container. Ga naar **Instellingen → Videoconversie**.
+1. Start de container. Ga naar **Instellingen → Diagnose**.
 2. Klik op **Videotest starten**. Bij een toegankelijk Intel-apparaat maakt
    de test een korte H.264-opname in 1080i en probeert Quick Sync en VAAPI
    afzonderlijk. De tuner mag uit staan. De test gebruikt ook kort de CPU.
-3. Kies **Videoverwerking** en sla op. De keuze geldt vanaf de volgende
+3. Kies onder **Videoconversie → Videoverwerking** de gewenste stand en sla op. De keuze geldt vanaf de volgende
    conversie. Bestaande MP4’s blijven behouden.
 
 | Webinterface | `QUICK_SYNC` | Gedrag |
@@ -149,7 +149,7 @@ begrenzen en de audiomethode kiezen. Standaard neemt Recorder geschikt
 AAC-geluid rechtstreeks over. Voor bijvoorbeeld MP2 gebruikt het de snelle
 AAC-encoder. De standaardencoder van eerdere versies blijft beschikbaar.
 
-De aparte **Prestatietest** vergelijkt beide AAC-encoders en het gebruik
+De **Prestatietest** onder **Instellingen → Diagnose** vergelijkt beide AAC-encoders en het gebruik
 van één veld van een 1080i50-testbeeld bij 360p25 en 540p25. De test toont
 onder andere CPU-seconden per uur video. De veldproeven gebruiken CPU-filters
 en gelden uitsluitend voor de test. Gewone proxy’s blijven 360p.
@@ -215,7 +215,7 @@ de opname staat bij **ⓘ → Programma** als de Humax die heeft opgeslagen.
 Klik in **Opnames** rechts op het **ⓘ** bij een opname. **Programma** toont
 de beschikbare gidsinformatie uit de gelijknamige `.hmt`. **Media** toont
 de eigenschappen van de originele `.ts` en **Proxy** die van de `.mp4`,
-waaronder resolutie, framerate, beeldopbouw en geluidssporen.
+waaronder bestandsgrootte, resolutie, framerate, beeldopbouw en geluidssporen.
 Zie [opname-informatie en bestaande opnames](INSTALLATIE.md#opname-informatie).
 
 ## Instellingen
@@ -249,7 +249,7 @@ of de standaard. Een gewone herstart leest geen gewijzigd Compose-bestand.
 | `PROXY_AUDIO` | `auto` | `auto` kopieert passend AAC-geluid, anders AAC snel. `fast` en `standard` zetten het geluid altijd om met de snelle of standaard AAC-encoder. |
 | `WEB_BIND` | `auto` | Privé-IPv4-adres van de server voor HTTP. `auto` luistert alleen op `127.0.0.1`. |
 | `WEB_PORT` | `8045` | Vrije HTTP-poort op de server, 1024–65535 behalve 51000–51003. |
-| `WEB_ACCESS_CODE` / `WEB_ACCESS_CODE_FILE` | Automatisch gegenereerd | Toegangscode van 24–128 afdrukbare ASCII-tekens zonder spaties, of een bestandspad in de container. |
+| `WEB_ACCESS_CODE` / `WEB_ACCESS_CODE_FILE` | Automatisch gegenereerd | Toegangscode van 8–128 afdrukbare ASCII-tekens zonder spaties, of een bestandspad in de container. |
 
 Beide voorbeelden zetten vier velden vast: `HUMAX_HOST`, `WEB_BIND`,
 `WEB_PORT` en `TZ`. Onder **Instellingen → Algemeen → Synchronisatie**
@@ -275,7 +275,8 @@ Zonder expliciet schema geldt de nieuwe standaard. Zie
 
 In de webinterface staan de FTP-, synchronisatie- en opruimopties onder
 **Algemeen**, de encoder onder **Videoconversie**, en het luisteradres,
-de poort en de toegangscode onder **Webserver**. Na een wijziging van
+de poort en de toegangscode onder **Webserver**. Onder **Diagnose** vind je
+de systeemdiagnose, videotest en prestatietest. Na een wijziging van
 het luisteradres of de poort via de webinterface moet je de container
 herstarten. Een nieuwe toegangscode beëindigt bestaande aanmeldingen.
 Overige wijzigingen gelden vanaf de volgende taak. Verkort de bewaartermijn

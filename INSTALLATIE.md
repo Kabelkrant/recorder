@@ -214,7 +214,10 @@ code aan in `config/toegangscode.txt`. Open dit privébestand via
 de server of File Station en voer de code in op het aanmeldscherm. Deze
 code geeft volledige beheerrechten. Deel het bestand niet. De sessie
 verloopt na twaalf uur of bij herstart van de container. Een lokale code
-wijzig je bij **Instellingen → Webserver**. Bij verlies van de lokale
+wijzig je bij **Instellingen → Webserver**. Kies 8 tot 128 afdrukbare
+ASCII-tekens zonder spaties. Gebruik bij voorkeur een lange, unieke code.
+Voor `WEB_ACCESS_CODE` en `WEB_ACCESS_CODE_FILE` gelden dezelfde eisen.
+Bij verlies van de lokale
 code: stop Recorder, verplaats het bestand naar een veilige privémap
 en start opnieuw. Opnames en instellingen blijven behouden.
 
@@ -242,7 +245,7 @@ Bij een lokaal opgeslagen FTP-pincode controleert Recorder de rechten van
 Controleer in de containerterminal met `stat -c '%A %a %u:%g %n' /config/ftp.json`
 of het een gewoon bestand van de Recorder-gebruiker is. Beperk zo nodig
 alleen dit bestand met `chmod 600 /config/ftp.json` en controleer opnieuw.
-Kies **Test uitvoeren**. Een herstart is niet nodig. Deel nooit de inhoud.
+Kies **Instellingen → Diagnose → Test uitvoeren**. Een herstart is niet nodig. Deel nooit de inhoud.
 Als anderen de pincode konden lezen, wijzig die dan op de tuner en in
 Recorder en controleer de rechten na het opslaan nogmaals.
 
@@ -251,7 +254,7 @@ Recorder en controleer de rechten na het opslaan nogmaals.
 1. Zet de Humax aan. Ga naar **Instellingen → Algemeen**.
    Vul de viercijferige FTP-pincode in en sla op. Typ deze uitsluitend in de
    webinterface. FTP zelf verzendt gegevens onversleuteld.
-2. Kies **Test uitvoeren**. De diagnose probeert beide mappen te beschrijven,
+2. Kies **Instellingen → Diagnose → Test uitvoeren**. De diagnose probeert beide mappen te beschrijven,
    maakt korte H.264-testvideo's via Quick Sync en CPU en vraagt de FTP-lijst
    op. Kies **Rapport kopiëren** om de resultaten te delen. Het rapport bevat
    geen opnamenamen, inloggegevens of bestandsinhoud.
@@ -276,7 +279,7 @@ Recorder en controleer de rechten na het opslaan nogmaals.
    `SYNC_INTERVAL_MINUTES` in Compose. Als de tuner uit staat probeert Recorder het
    na dat interval opnieuw. Lokale videoconversies gaan gewoon door.
 6. Stel onder **Instellingen → Videoconversie** de gewenste stand in.
-   De aparte videotest heeft geen FTP-verbinding nodig. De stand geldt
+   De videotest onder **Instellingen → Diagnose** heeft geen FTP-verbinding nodig. De stand geldt
    vanaf de volgende conversie. Stop eerst een eventuele synchronisatie
    als je de container wilt herstarten. Een onderbroken proxy wordt bij
    opstarten opnieuw ingepland en begint vanaf het begin.
@@ -329,7 +332,7 @@ nieuwe conversies. Bestaande MP4’s en lopende conversies blijven intact.
   `vaapi` met VAAPI. Bij een fout probeert Recorder de andere geschikte
   Intel-route. **Hardware verplicht** blijft CPU-terugval voor video uitsluiten.
 
-Gebruik **Prestatietest starten** als er geen conversie of andere taak loopt.
+Kies **Instellingen → Diagnose → Prestatietest starten** als er geen conversie of andere taak loopt.
 De Humax mag uit staan. De test maakt in `/tmp` zes seconden 1080i50 met
 bewegend testbeeld en synthetisch MP2-stereogeluid. Houd minstens 64 MB
 vrij. De test draait zonder snelheidslimiet en gebruikt tijdelijk CPU-tijd,

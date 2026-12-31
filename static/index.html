@@ -65,6 +65,7 @@
       <button id="generalTab" aria-pressed="true">Algemeen</button>
       <button id="videoTab" aria-pressed="false">Videoconversie</button>
       <button id="serverTab" aria-pressed="false">Webserver</button>
+      <button id="diagnoseTab" aria-pressed="false">Diagnose</button>
     </div>
     <p id="managed" hidden>Velden met een Docker-variabele zijn alleen-lezen. Verwijder de variabele en maak de container opnieuw aan om de lokale instelling te gebruiken.</p>
     <p id="restart" hidden></p>
@@ -108,13 +109,7 @@
         </article>
         <button class="accent">Wijzigingen opslaan</button>
       </form>
-      <aside><article>
-        <h2>Diagnose</h2>
-        <p>Test de mappen, Quick Sync, CPU en de FTP-lijst terwijl de tuner aanstaat. Sla de pincode eerst op.</p>
-        <button id="diagnose">Test uitvoeren</button>
-        <pre id="report"></pre><button id="copy" hidden>Rapport kopiëren</button>
-      </article>
-      <article><h2>Synchronisatie bedienen</h2><p>Bij automatische controle kun je de synchronisatie in de menubalk pauzeren en hervatten. Staat automatisch controleren uit? Kies dan ‘Nu synchroniseren’. Herhaal dit na minstens 90 seconden als een opname nog op een stabiele meting wacht.</p></article></aside>
+      <aside><article><h2>Synchronisatie bedienen</h2><p>Bij automatische controle kun je de synchronisatie in de menubalk pauzeren en hervatten. Staat automatisch controleren uit? Kies dan ‘Nu synchroniseren’. Herhaal dit na minstens 90 seconden als een opname nog op een stabiele meting wacht.</p></article></aside>
     </div>
     <div class="columns" id="videoSettings" hidden>
       <form id="videoOptions">
@@ -152,17 +147,10 @@
             </select>
           </label>
           <p>De keuze geldt vanaf de volgende conversie.</p>
-          <p id="device"></p>
           <button class="accent">Videoinstellingen opslaan</button>
         </article>
       </form>
       <aside><article>
-        <h2>Videoverwerking testen</h2>
-        <p>Test de Intel-gpu met één seconde 1080i-video. De test gebruikt ook kort de CPU. De Humax mag uit staan.</p>
-        <button id="videoTest">Videotest starten</button>
-        <pre id="videoResult" aria-live="polite"></pre>
-      </article>
-      <article>
         <h2>Oude proxyrestanten</h2>
         <p>Zoek naar onvoltooide tijdelijke MP4’s uit bèta 4 en ouder die minstens een uur niet zijn gewijzigd. Controleer de lijst voordat je verwijdert.</p>
         <button id="findOld">Restanten zoeken</button>
@@ -172,6 +160,22 @@
           <button id="removeOld" hidden>Getoonde restanten verwijderen</button>
         </div>
       </article></aside>
+    </div>
+    <div class="columns" id="diagnoseSettings" hidden>
+      <article>
+        <h2>Systeemdiagnose</h2>
+        <p>Test de opslagmappen, videoverwerking en FTP-verbinding. Zet de Humax aan en sla de FTP-pincode eerst op onder Algemeen.</p>
+        <button id="diagnose">Test uitvoeren</button>
+        <pre id="report" aria-live="polite"></pre>
+        <button id="copy" hidden>Rapport kopiëren</button>
+      </article>
+      <article>
+        <h2>Videotest</h2>
+        <p>Test de Intel-gpu met één seconde 1080i-video. De test gebruikt ook kort de CPU. De Humax mag uit staan.</p>
+        <p id="device"></p>
+        <button id="videoTest">Videotest starten</button>
+        <pre id="videoResult" aria-live="polite"></pre>
+      </article>
       <article id="performance">
         <h2>Prestatietest</h2>
         <p>Vergelijk 360p en 540p met zes seconden 1080i50-testbeeld en MP2-geluid. Deze test gebruikt tijdelijk de CPU, ook bij verplichte hardware. De snelheidslimiet geldt alleen voor gewone opnames.</p>
@@ -199,11 +203,11 @@
       <form id="accessForm" method="post">
         <article>
           <h2>Toegangscode <small data-source="access"></small></h2>
-          <p>Kies 24 tot 128 afdrukbare ASCII-tekens zonder spaties. Na wijziging moet iedereen opnieuw inloggen.</p>
+          <p>Kies 8 tot 128 afdrukbare ASCII-tekens zonder spaties. Na wijziging moet iedereen opnieuw inloggen.</p>
           <fieldset id="access">
             <label>Huidige code<input id="currentCode" type="password" autocomplete="current-password" required></label>
-            <label>Nieuwe code<input id="newCode" type="password" autocomplete="new-password" minlength="24" maxlength="128" required></label>
-            <label>Herhaal de nieuwe code<input id="repeatCode" type="password" autocomplete="new-password" required></label>
+            <label>Nieuwe code<input id="newCode" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+            <label>Herhaal de nieuwe code<input id="repeatCode" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
             <button class="accent">Toegangscode wijzigen</button>
           </fieldset>
         </article>

@@ -326,4 +326,4 @@ def diagnose():
     except Exception as exc:
         report["FTP"] = f"Fout bij {stage}: {type(exc).__name__}"
     lib.put("diagnose", report)
-    lib.log("Diagnose afgerond. Bekijk het rapport bij Instellingen.", "Systeem")
+    lib.log("Diagnose afgerond. Bekijk het rapport bij Instellingen → Diagnose.", "Systeem")
