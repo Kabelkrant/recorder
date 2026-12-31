@@ -140,6 +140,8 @@ class IncomingTests(unittest.TestCase):
             self.assertEqual(meta["proxy"],"klaar",lib.events())
             self.assertAlmostEqual(meta["duration"],20,delta=.2)
             self.assertEqual(meta["mediaInfo"]["fields"]["audio"][0]["codec_name"],"aac")
+            video = meta["proxyInfo"]["fields"]["video"]
+            self.assertEqual((video["width"],video["height"]),(960,540))
             with self.web.get(url+"index.m3u8") as response:
                 self.assertIn(b"#EXT-X-ENDLIST",response.data)
             with self.web.get(url+"0.m4s") as response:

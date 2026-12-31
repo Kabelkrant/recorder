@@ -2,7 +2,7 @@
 
 Nederlandstalige videobibliotheek voor de **Humax iHDR-5200C**. Recorder
 kopieert opnames via actieve FTP naar je NAS, ordent ze op opnamedatum en
-maakt automatisch een lichte 360p-versie voor de browser.
+maakt automatisch een 540p-versie voor de browser.
 
 **Bèta · Linux amd64 en arm64 · Docker Compose · Lokale HTTP-interface**
 
@@ -23,7 +23,7 @@ maakt automatisch een lichte 360p-versie voor de browser.
 - Opnames zoeken, sorteren, filteren, afspelen en vergrendelen.
 - Informatie per opname: Humax-programmagids, technische gegevens van het
   origineel en van de proxy.
-- H.264 op 360p met AAC, miniaturen, voortgang en optionele Intel-videoversnelling.
+- H.264 op 540p met AAC, miniaturen, voortgang en optionele Intel-videoversnelling.
 - Al tijdens de download [kijken en doorspoelen](INSTALLATIE.md#afspelen-tijdens-de-conversie)
   tot het laatste complete fragment.
 - Originele `.ts` voor VLC en de kleinere `.mp4` afzonderlijk downloaden.
@@ -141,7 +141,7 @@ hangt ook af van het bronformaat, de gpu en de driver.
 
 De CPU verzorgt onder andere audio, het inlezen van de bron en het schrijven
 van de MP4. Recorder probeert bij volledige versnelling de miniatuur via
-VAAPI te maken. Lukt dat niet, dan haalt hij één beeld uit de 360p-MP4 met
+VAAPI te maken. Lukt dat niet, dan haalt hij één beeld uit de MP4 met
 de CPU. Ook dit kan in de stand **Hardware verplicht**.
 
 ### CPU-gebruik bij conversies
@@ -154,7 +154,7 @@ AAC-encoder. De standaardencoder van eerdere versies blijft beschikbaar.
 De **Prestatietest** onder **Instellingen → Diagnose** vergelijkt beide AAC-encoders en het gebruik
 van één veld van een 1080i50-testbeeld bij 360p25 en 540p25. De test toont
 onder andere CPU-seconden per uur video. De veldproeven gebruiken CPU-filters
-en gelden uitsluitend voor de test. Gewone proxy’s blijven 360p.
+en gelden uitsluitend voor de test.
 Zie [meten en begrenzen](INSTALLATIE.md#meten-en-begrenzen).
 
 ## Mapstructuur en bijbestanden
@@ -168,7 +168,7 @@ data/2026-12-30/
   Journaal_20261230_2000.hmt    Humax-metadata, indien aanwezig
   Journaal_20261230_2000.nts    Humax-index, indien aanwezig
   Journaal_20261230_2000.thm    Humax-miniatuur, indien aanwezig
-  Journaal_20261230_2000.mp4    360p-video (nieuwe proxy’s: gefragmenteerde MP4)
+  Journaal_20261230_2000.mp4    540p-video (gefragmenteerde MP4)
   Journaal_20261230_2000.jpg    Miniatuur voor de webinterface
   Journaal_20261230_2000.json   Programma, media-analyse, bron, slot, conversiestatus en HLS-index
 ```
@@ -195,12 +195,18 @@ staat, dan kan Recorder haar na ‘Vernieuw’ en de stabiliteitscontrole opnieu
 Een nieuwe opname verschijnt bij de eerste FTP-meting. **Wordt opgenomen**
 betekent dat het bestand groeit. Na minstens twee gelijke metingen over
 minimaal 90 seconden begint de download. In de opnameregel
-zie je de download in blauw en de conversie naar 360p in mintgroen, met
+zie je de download in blauw en de conversie naar 540p in mintgroen, met
 snelheid en geschatte resterende tijd zodra die bekend zijn. Kies **In
 verwerking** om alleen actieve opnames te zien. Als de encoder vrij is, maakt
 Recorder al tijdens de download van dezelfde opname een miniatuur en een proxy.
 Er loopt maximaal één download vanaf de Humax en één videoconversie tegelijk.
 Is de encoder nog bezig met een eerdere opname, dan gaat de download door.
+
+Nieuwe proxy’s zijn 960 × 540 bij 16:9 en 720 × 540 bij 4:3. De miniaturen
+blijven 360 pixels hoog. Bestaande 360p-proxy’s blijven afspeelbaar en
+worden bij een update niet opnieuw gemaakt. De Intel-encoders mikken op
+1.912,5 kbit/s voor video. De CPU-encoder gebruikt een vaste kwaliteitsinstelling
+(CRF 23) met variabele bitrate.
 
 Zodra de eerste twee videofragmenten beschikbaar zijn, verschijnt een
 mintgroen afspeelsymbool. De afspeelbalk toont hoeveel

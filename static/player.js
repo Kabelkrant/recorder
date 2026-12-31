@@ -82,7 +82,8 @@ function updatePlayer() {
   const catchingUp = streaming && !ready && !playback.started && playback.position>=job.available;
   if (playback.error) $("detail").textContent = playback.error;
   else if (ready) {
-    $("detail").textContent = `360p · H.264 · ${conversionMethod(item)} · Origineel ${size(item.size)}`;
+    const resolution = video.videoHeight ? `${video.videoHeight}p · ` : "";
+    $("detail").textContent = `${resolution}H.264 · ${conversionMethod(item)} · Origineel ${size(item.size)}`;
   } else if (job) {
     const label = catchingUp ? "Wachten op de vorige positie…" : source ? "Proxy maken" : "Wachten op de eerste fragmenten…";
     const parts = [label,job.route];
@@ -109,6 +110,7 @@ function playFile(session) {
   $("screen").hidden = false;
   video.onloadedmetadata = ()=>{
     if (session.position) video.currentTime = Math.min(session.position,video.duration);
+    updatePlayer();
   };
   video.onerror = ()=>{
     session.error = "De browser kan de proxy niet afspelen. Je kunt de MP4 downloaden.";
@@ -199,7 +201,10 @@ async function startHls(session) {
         video.seekable.end(video.seekable.length-1) : video.duration);
       video.src = url;
     } else return failed();
-    video.onloadedmetadata = ()=>{ video.currentTime=session.position; };
+    video.onloadedmetadata = ()=>{
+      video.currentTime=session.position;
+      updatePlayer();
+    };
     drawTransport();
     if (session.playing) video.play().catch(()=>{ if (active()) drawTransport(); });
   } catch { failed(); }

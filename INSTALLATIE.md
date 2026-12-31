@@ -262,14 +262,15 @@ Recorder en controleer de rechten na het opslaan nogmaals.
    gecontroleerd. De eerste meting gebeurt automatisch zodra adres en pincode
    bekend zijn. Na twee gelijke metingen kopieert Recorder de nieuwste stabiele
    opnames eerst. Elke opname verschijnt al bij de eerste meting.
-4. Tijdens de download kan Recorder al een miniatuur maken en de 360p-video
-   van dezelfde opname converteren. De videowachtrij verwerkt één
+4. Tijdens de download kan Recorder al een miniatuur en een 540p-proxy
+   van dezelfde opname maken. De videowachtrij verwerkt één
    opname tegelijk. Lukt het niet om een beeld uit de `.ts` te halen, dan
    probeert Recorder het opnieuw met de voltooide MP4. Het mintgroene afspeelsymbool
    geeft aan dat je al tijdens de conversie kunt kijken. Klik op de miniatuur of op de regel
    ernaast om een opname te openen. Met **↑** en **↓** ga je door de lijst,
    met **Enter** open je de geselecteerde opname. Het slotje rechts bedien
-   je apart. **Download proxy** levert na de conversie een gewone 360p-MP4.
+   je apart. **Download proxy** levert na de conversie een gewone MP4
+   met dezelfde resolutie als de proxy.
    **Download origineel** levert na de broncontrole de ongewijzigde `.ts`
    voor bijvoorbeeld VLC. De eerste
    audiostream wordt indien aanwezig gekopieerd of omgezet naar AAC. Extra geluidssporen
@@ -386,6 +387,12 @@ Bestaande gewone MP4’s en originele `.ts`-bestanden kun je direct downloaden.
 
 Onder **Instellingen → Videoconversie** gelden de volgende keuzes voor
 nieuwe conversies. Bestaande MP4’s en lopende conversies blijven intact.
+Nieuwe proxy’s krijgen 540 beeldlijnen (960 × 540 bij breedbeeld).
+De speler toont de werkelijke resolutie, ook bij oudere 360p-opnames.
+De Intel-encoders gebruiken voor 540p een videodoelbitrate van 1.912,5 kbit/s,
+2,25 keer de eerdere 850 kbit/s. Reken met 96 kbit/s AAC op ongeveer
+0,90 GB per uur voor de proxy. Bij gekopieerd geluid kan dit afwijken.
+De CPU-encoder gebruikt CRF 23. De bitrate hangt dan af van de beelden.
 
 - **Maximale conversiesnelheid** (`PROXY_SPEED`): `0` is onbeperkt.
   `1`, `2` en `4` begrenzen met FFmpeg `-readrate` het inlezen van de
@@ -411,7 +418,7 @@ vrij. De test draait zonder snelheidslimiet en gebruikt tijdelijk CPU-tijd,
 ook bij **Hardware verplicht**. De videowachtrij wacht tot de meting klaar is.
 
 Met een toegankelijk renderapparaat test Recorder Quick Sync en VAAPI
-afzonderlijk. Per route vergelijkt het Bob op 360p met beide AAC-encoders
+afzonderlijk. Per route vergelijkt het Bob op 540p met beide AAC-encoders
 en twee proeven met AAC snel. Die proeven nemen steeds het bovenste veld
 van elk paar. Bij 960×540 blijft de verticale resolutie van dat veld
 behouden; bij 640×360 wordt ook verticaal verkleind. De meegeleverde

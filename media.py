@@ -14,7 +14,8 @@ import incoming
 import library as lib
 import preview
 import sidecar as sc
-from transcode import (AUDIO, FF, INTERLACED, LABELS, PIPE, PROBE_LIMIT, RENDER, TEST, TS, VAAPI, Progress,
+from transcode import (AUDIO, FF, INTERLACED, LABELS, PIPE, POSTER_HEIGHT, PROBE_LIMIT, PROXY_HEIGHT,
+                       RENDER, TEST, TS, VAAPI, Progress,
                        audio_mode, encode, inspect_file, probe, supports_qsv, technical, va_filter)
 
 _progress = None
@@ -106,9 +107,9 @@ def thumbnail(source, target, duration=None, *, width=None):
         inputs = PIPE if sample is not None else TS
     if width:
         inputs = VAAPI + inputs
-        image = ["-vf", va_filter(width), "-c:v", "mjpeg_vaapi", "-global_quality", "80"]
+        image = ["-vf", va_filter(width, POSTER_HEIGHT), "-c:v", "mjpeg_vaapi", "-global_quality", "80"]
     else:
-        image = ["-vf", "scale=trunc(360*dar/2)*2:360,setsar=1", "-q:v", "4"]
+        image = ["-vf", f"scale=trunc({POSTER_HEIGHT}*dar/2)*2:{POSTER_HEIGHT},setsar=1", "-q:v", "4"]
     offset = 30 if duration is None else min(30, duration / 3)
     # Korte opnames en TS-bestanden zonder tijdindex: probeer het eerste
     # decodeerbare beeld als vooruitspoelen geen beeld oplevert.
@@ -155,7 +156,7 @@ def make_proxy(row, source, movie, paths, info, progress, options):
                 progress.transfer.check()
             progress.start(LABELS[route])
             limit = f" · limiet {speed}×" if speed else ""
-            lib.log(f"360p gestart via {LABELS[route]} · {AUDIO[audio]}{limit}: {row['title']}", "Video")
+            lib.log(f"{PROXY_HEIGHT}p gestart via {LABELS[route]} · {AUDIO[audio]}{limit}: {row['title']}", "Video")
             try:
                 inputs = PIPE + ["-i", "pipe:0"] if progress.transfer else TS + ["-i", str(source)]
                 duration = encode(inputs, movie, route, info=info, progress=progress,
@@ -196,7 +197,10 @@ def publish(row, outputs, info, job, duration, route, codec, stats):
         hls = {"key": job.preview.key, "index": job.preview.playlist.index}
     if lib.finish(row, outputs, codec, duration, pipeline=route, original_info=info.get("technical"),
                   proxy_info=job.proxy_info if job else None, hls=hls):
-        lib.log(f"360p gereed via {LABELS.get(route, codec)}{stats}: {row['title']}", "Video")
+        if job:
+            lib.log(f"{PROXY_HEIGHT}p gereed via {LABELS.get(route, codec)}{stats}: {row['title']}", "Video")
+        else:
+            lib.log(f"Miniatuur hersteld: {row['title']}", "Video")
 
 
 def analyse_incoming(transfer):
@@ -228,7 +232,7 @@ def process_incoming(transfer):
         with sc.video_workspace(transfer.directory) as work:
             thumb, movie = work / "preview.jpg", work / "proxy.mp4"
             try:
-                width = info["width"] if paths[0] in ("qsv","vaapi") else None
+                width = info["poster_width"] if paths[0] in ("qsv","vaapi") else None
                 thumbnail(sample, thumb, width=width)
                 job.poster = thumb.read_bytes()
             except FF_ERRORS:
@@ -301,7 +305,7 @@ def _convert(row):
             if not poster:
                 try:
                     if paths[0] in ("qsv", "vaapi"):
-                        thumbnail(source, thumb, width=info["width"])
+                        thumbnail(source, thumb, width=info["poster_width"])
                     else:
                         thumbnail(source, thumb)
                 except FF_ERRORS:
@@ -349,7 +353,7 @@ def test_source(path, seconds=1):
                          "-flags", "+ilme+ildct", "-x264-params", "tff=1", "-f", "mpegts", str(path)],
                    timeout=90, check=True, stderr=subprocess.DEVNULL)
     info = probe(path)
-    if (info.get("width") != 640 or info.get("fields") not in INTERLACED
+    if (info.get("width") != PROXY_HEIGHT*16//9 or info.get("fields") not in INTERLACED
             or (info.get("audio") or {}).get("codec_name") != "mp2"):
         raise ValueError("Ongeldige testbron")
     info["frames"] = 25 * seconds
@@ -371,7 +375,7 @@ def benchmark():
         for route in (("qsv", "vaapi") if qsv_available() else ("cpu",)):
             for field, audio in ((None, "standard"), (None, "fast"), (540, "fast"), (360, "fast")):
                 method = "Veld via CPU" if field else ("YADIF" if route == "cpu" else "Bob")
-                row = {"route": LABELS[route], "method": method, "height": field or 360, "audio": AUDIO[audio]}
+                row = {"route": LABELS[route], "method": method, "height": field or PROXY_HEIGHT, "audio": AUDIO[audio]}
                 results.append(row)
                 job = Progress("test", seconds)
                 try:
@@ -409,15 +413,15 @@ def test_video():
                         report[label] = "Geen testbron"
                         continue
                     encode(TS + ["-i", str(source)], target, route, info=info)
-                    report[label] = "1080i → 360p geslaagd"
+                    report[label] = f"1080i → {PROXY_HEIGHT}p geslaagd"
                 else:
                     encode(TEST, target, route)
-                    report[label] = "H.264 360p geslaagd"
+                    report[label] = f"H.264 {PROXY_HEIGHT}p geslaagd"
             except FF_ERRORS as exc:
                 report[label] = "Mislukt: " + type(exc).__name__
         if info:
             try:
-                thumbnail(source, Path(tmp) / "preview.jpg", width=info["width"])
+                thumbnail(source, Path(tmp) / "preview.jpg", width=info["poster_width"])
                 report["Miniatuur via VAAPI"] = "Geslaagd"
             except FF_ERRORS:
                 report["Miniatuur via VAAPI"] = "Mislukt"

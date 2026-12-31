@@ -24,7 +24,9 @@ LABELS = {"qsv": "Intel Quick Sync", "vaapi": "Intel VAAPI",
           "hybrid": "Quick Sync + CPU", "cpu": "CPU"}
 DECODERS = {"h264": "h264_qsv", "mpeg2video": "mpeg2_qsv", "hevc": "hevc_qsv"}
 INTERLACED = ("tt", "bb", "tb", "bt")
-SOFTWARE = "yadif=deint=interlaced,scale=trunc(360*dar/2)*2:360,setsar=1"
+PROXY_HEIGHT = 540
+POSTER_HEIGHT = 360
+SOFTWARE = f"yadif=deint=interlaced,scale=trunc({PROXY_HEIGHT}*dar/2)*2:{PROXY_HEIGHT},setsar=1"
 VAAPI = ["-hwaccel", "vaapi", "-hwaccel_device", RENDER, "-hwaccel_output_format", "vaapi"]
 AUDIO = {"copy": "AAC gekopieerd", "fast": "AAC snel", "standard": "AAC standaard", "none": "geen audio"}
 
@@ -80,8 +82,9 @@ def probe(path):
         width, height = stream["width"], stream["height"]
         if stream.get("display_aspect_ratio") not in (None, "N/A", "0:1"):
             width, height = map(int, stream["display_aspect_ratio"].split(":"))
-        scaled = 2 * (180 * width // height)
-        if not 2 <= scaled <= 4096:
+        scaled = 2 * (PROXY_HEIGHT * width // (2 * height))
+        poster_width = 2 * (POSTER_HEIGHT * width // (2 * height))
+        if not 2 <= scaled <= 4096 or poster_width < 2:
             return {}
     except (OSError, ValueError, KeyError, TypeError, StopIteration, ZeroDivisionError, subprocess.SubprocessError):
         return {}
@@ -89,7 +92,8 @@ def probe(path):
         duration = float(info["format"]["duration"])
     except (KeyError, ValueError, TypeError):
         duration = 0
-    return {"width": scaled, "decoder": DECODERS.get(stream.get("codec_name")), "audio": audio,
+    return {"width": scaled, "poster_width": poster_width,
+            "decoder": DECODERS.get(stream.get("codec_name")), "audio": audio,
             "technical": technical(info),
             "fields": stream.get("field_order"), "duration": duration if 0 < duration < 1e9 else None}
 
@@ -114,9 +118,9 @@ def audio_args(mode):
             "-b:a", "96k", "-ac", "2"]
 
 
-def va_filter(width):
+def va_filter(width, height):
     return ("deinterlace_vaapi=mode=bob:rate=frame:auto=1,"
-            f"scale_vaapi=w={width}:h=360:format=nv12,setsar=1")
+            f"scale_vaapi=w={width}:h={height}:format=nv12,setsar=1")
 
 
 def supports_qsv(info):
@@ -124,9 +128,11 @@ def supports_qsv(info):
             and info.get("fields") in (*INTERLACED, "progressive"))
 
 
-def video_args(route, info):
+def video_args(route, info, height=PROXY_HEIGHT):
     """Voor de volledige routes blijven de beelden op het apparaat."""
-    qsv = ["-c:v", "h264_qsv", "-preset", "fast", "-b:v", "850k"]
+    # Houd bij gelijke beeldverhouding en beeldsnelheid de bits per pixel gelijk.
+    bitrate = str(850_000 * height**2 // 360**2)
+    qsv = ["-c:v", "h264_qsv", "-preset", "fast", "-b:v", bitrate]
     if route == "qsv":
         if not supports_qsv(info):
             raise ValueError("Onbekend bronformaat voor Quick Sync")
@@ -134,9 +140,9 @@ def video_args(route, info):
                   "-filter_hw_device", "qs", "-hwaccel", "qsv", "-hwaccel_device", "qs",
                   "-hwaccel_output_format", "qsv", "-c:v:0", info["decoder"], "-extra_hw_frames", "32"]
         deint = "" if info["fields"] == "progressive" else ":deinterlace=bob"
-        return device, f"vpp_qsv=w={info['width']}:h=360:format=nv12{deint},setsar=1", qsv
+        return device, f"vpp_qsv=w={info['width']}:h={height}:format=nv12{deint},setsar=1", qsv
     if route == "vaapi":
-        return VAAPI, va_filter(info["width"]), ["-c:v", "h264_vaapi", "-b:v", "850k"]
+        return VAAPI, va_filter(info["width"], height), ["-c:v", "h264_vaapi", "-b:v", bitrate]
     if route == "hybrid":
         return ["-qsv_device", RENDER], SOFTWARE, qsv + ["-pix_fmt", "nv12"]
     if route == "cpu":
@@ -254,10 +260,11 @@ def field_filter(route, height):
 
 def encode(inputs, target, route, *, info=None, progress=None, speed=0, audio="fast",
            test_field=None, benchmark=False, preview=False):
-    device, filters, encoder = video_args(route, info or {})
+    if test_field is not None and (not benchmark or test_field not in (360, 540)):
+        raise ValueError("Veldselectie is alleen beschikbaar in de prestatietest")
+    height = test_field or PROXY_HEIGHT
+    device, filters, encoder = video_args(route, info or {}, height)
     if test_field:
-        if not benchmark or test_field not in (360, 540):
-            raise ValueError("Veldselectie is alleen beschikbaar in de prestatietest")
         filters = field_filter(route, test_field)
     if speed:
         device = [*device, "-readrate", str(speed)]
@@ -283,7 +290,6 @@ def encode(inputs, target, route, *, info=None, progress=None, speed=0, audio="f
         else:
             subprocess.run(args, check=True, stderr=subprocess.DEVNULL, timeout=30)
     meta = inspect_file(target, proxy=True)
-    height = test_field or 360
     width = height*16//9 if benchmark else (info or {}).get("width")
     if not any(s.get("height") == height and s["codec_name"] == "h264"
                and (not (benchmark or route in ("qsv", "vaapi")) or s["width"] == width)

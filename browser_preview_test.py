@@ -37,7 +37,7 @@ def check(browser, test):
     video = page.locator("video")
     expect(page.locator("#mp4")).to_be_hidden()
     expect(page.locator("#ts")).to_be_visible()
-    wait(page, "video.videoWidth===640 && video.currentTime>0.3")
+    wait(page, "video.videoWidth===960 && video.videoHeight===540 && video.currentTime>0.3")
     assert page.evaluate("video.currentTime<3 && playback.available>=4 && playback.total>15")
     expect(page.locator("#transport")).to_be_visible()
     expect(page.locator("#player")).to_contain_text("Beschikbaar tot")
@@ -76,6 +76,26 @@ def check(browser, test):
     return page, paused, errors
 
 
+def check_old_proxy(browser, test):
+    source = lib.DATA / "Archief_20261229_1200.ts"
+    source.write_bytes(b"test")
+    lib.index()
+    row = lib.claim()
+    proxy, poster = lib.DATA / "old.mp4", lib.DATA / "old.jpg"
+    subprocess.run(media.FF + media.TEST + ["-c:v","libx264","-threads","2",str(proxy)], check=True)
+    media.thumbnail(proxy,poster,1)
+    lib.finish(row,{".mp4":proxy,".jpg":poster},"CPU",1)
+    lib.index(startup=True)
+    assert not media.process_next()
+    page = browser.new_page()
+    page.route("**/*", web.simulate)
+    page.goto(test.address)
+    page.locator(f'.recording[data-id="{row["id"]}"] .open-recording').click()
+    expect(page.locator("#detail")).to_contain_text("360p")
+    expect(page.locator("video")).to_have_js_property("videoHeight",360)
+    page.close()
+
+
 def check_download(browser, test):
     page = browser.new_page()
     errors = []
@@ -93,7 +113,7 @@ def check_download(browser, test):
         page.set_viewport_size({"width":360,"height":800})
         assert row.evaluate("el=>el.scrollWidth<=el.clientWidth")
         row.locator(".open-recording").click()
-        wait(page, "video.currentTime>0.3 && current.incoming")
+        wait(page, "video.currentTime>0.3 && current.incoming && video.videoHeight===540")
         expect(page.locator("#name")).to_have_text("Test")
         expect(page.locator("#ts")).to_be_hidden()
         expect(page.locator("#mp4")).to_be_hidden()
@@ -157,6 +177,7 @@ if __name__ == "__main__":
                 assert abs(paused.evaluate("video.currentTime")-position)<0.2
                 for viewer in (page, paused):
                     assert viewer.evaluate("video.currentSrc===initialSource && playback.hls===initialPlayer")
+                    expect(viewer.locator("#detail")).to_contain_text("540p")
                     expect(viewer.locator("#mp4")).to_be_visible()
                     expect(viewer.locator("#transport")).to_be_visible()
                     assert viewer.evaluate("parseFloat($('seek').style.getPropertyValue('--available'))===100")
@@ -166,6 +187,7 @@ if __name__ == "__main__":
                 page.reload()
                 page.click(".open-recording")
                 wait(page, "playback.complete && playback.finalLength>17 && video.currentTime>0.2")
+                expect(page.locator("#detail")).to_contain_text("540p")
                 assert page.evaluate("video.currentTime<3")
                 page.locator("#seek").press("End")
                 wait(page, "video.ended")
@@ -174,6 +196,7 @@ if __name__ == "__main__":
                 page.close()
                 paused.close()
                 check_download(browser, test)
+                check_old_proxy(browser, test)
             finally:
                 release.set()
                 browser.close()

@@ -73,7 +73,7 @@ with tempfile.TemporaryDirectory() as work:
                                 "cpu", info=info, progress=job)
     assert duration > 0 and job.snapshot()["percent"] is not None
     proxy = job.proxy_info["video"]
-    assert (proxy["width"], proxy["height"], proxy["fps"]) == (640,360,25)
+    assert (proxy["width"], proxy["height"], proxy["fps"]) == (960,540,25)
     assert proxy["field_order"] == "progressive"
     assert job.wall > 0 and job.cpu > 0
     assert transcode.audio_mode(info, "auto") == "fast"

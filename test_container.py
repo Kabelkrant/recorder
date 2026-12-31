@@ -531,7 +531,7 @@ class ContainerTests(unittest.TestCase):
                                        ("auto",True,["qsv","vaapi","hybrid","cpu"])):
             lib.put("encoder", mode)
             with patch.object(media, "qsv_available", return_value=available), \
-                 patch.object(media, "probe", return_value={"width":640,"decoder":"h264_qsv","fields":"tt"}), \
+                 patch.object(media, "probe", return_value={"width":960,"poster_width":640,"decoder":"h264_qsv","fields":"tt"}), \
                  patch.object(media, "encode", side_effect=fake_encode) as encode, \
                  patch.object(media, "thumbnail"), patch.object(lib, "publish_poster"), patch.object(lib, "finish"):
                 media.convert(row)
@@ -543,7 +543,7 @@ class ContainerTests(unittest.TestCase):
         self.assertEqual(self.get().json["options"]["encoder"], "required")
         for available in (False, True):
             with patch.object(media, "qsv_available", return_value=available), \
-                 patch.object(media, "probe", return_value={"width":640,"decoder":"h264_qsv","fields":"tt"}), \
+                 patch.object(media, "probe", return_value={"width":960,"poster_width":640,"decoder":"h264_qsv","fields":"tt"}), \
                  patch.object(media, "thumbnail", side_effect=ValueError), \
                  patch.object(media, "encode", side_effect=subprocess.CalledProcessError(1,"ffmpeg")) as encode:
                 self.assertTrue(media.process_next())
@@ -580,7 +580,7 @@ class ContainerTests(unittest.TestCase):
             self.assertEqual(job["route"],"Intel VAAPI")
             target.write_bytes(b"mp4")
             return 200
-        info = {"width":640,"decoder":"h264_qsv","fields":"tt","duration":200}
+        info = {"width":960,"poster_width":640,"decoder":"h264_qsv","fields":"tt","duration":200}
         with patch.object(media, "qsv_available", return_value=True), \
              patch.object(media, "probe", return_value=info), \
              patch.object(media, "thumbnail", side_effect=lambda src,dst,**kw: dst.write_bytes(b"jpg")) as thumb, \
@@ -590,6 +590,7 @@ class ContainerTests(unittest.TestCase):
         lib.index()
         self.assertEqual(lib.overview()[0]["pipeline"], "vaapi")
         self.assertEqual(sc.read(self.movie)["proxy"], "klaar")
+        self.assertIn("540p gereed", lib.events()[0]["message"])
         self.assertIn("gemiddeld", lib.events()[0]["message"])
         self.assertIsNone(media.progress())
 

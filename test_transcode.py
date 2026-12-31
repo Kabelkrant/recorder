@@ -28,7 +28,8 @@ class VideoTests(unittest.TestCase):
                                  audio="copy",preview=True)
             self.assertAlmostEqual(duration,6,delta=0.15)
             self.assertAlmostEqual(job.snapshot()["available"],6,delta=0.15)
-            self.assertEqual(job.proxy_info["video"]["height"],360)
+            video = job.proxy_info["video"]
+            self.assertEqual((video["width"],video["height"],video["fps"]),(960,540,25))
             self.assertEqual(job.proxy_info["audio"][0]["codec_name"],"aac")
             stream = job.preview
             init = stream.read("init.mp4")[0]
@@ -57,7 +58,8 @@ class VideoTests(unittest.TestCase):
                 "streams": [stream], "format": {"duration": "90.5"}})):
             info = tc.probe(Path("test.ts"))
         self.assertEqual(info.pop("technical")["video"]["width"], 1440)
-        self.assertEqual(info, {"width": 640, "duration": 90.5, "decoder": "h264_qsv", "fields": "tt", "audio":None})
+        self.assertEqual(info, {"width": 960, "poster_width": 640, "duration": 90.5,
+                                "decoder": "h264_qsv", "fields": "tt", "audio":None})
         with patch.object(media, "qsv_available", return_value=True):
             self.assertEqual(media.routes("required", info), ["qsv", "vaapi"])
             self.assertEqual(media.routes("required", info, "vaapi"), ["vaapi", "qsv"])
@@ -68,14 +70,25 @@ class VideoTests(unittest.TestCase):
             device, filters, encoder = tc.video_args(route, info)
             self.assertEqual(device[device.index("-hwaccel_output_format")+1], route)
             self.assertIn("deinterlace", filters)
-            self.assertIn("w=640:h=360", filters)
+            self.assertIn("w=960:h=540", filters)
             self.assertNotIn("hwdownload", filters)
             self.assertNotIn("hwupload", filters)
             self.assertIn("h264_"+route, encoder)
-            self.assertIn("850k", encoder)
         device, filters, encoder = tc.video_args("qsv", {**info, "fields": "progressive"})
         self.assertIn("h264_qsv", device)
         self.assertNotIn("deinterlace", filters)
+        for route in ("hybrid","cpu"):
+            self.assertIn("scale=trunc(540*dar/2)*2:540",tc.video_args(route,info)[1])
+
+    def test_video_bitrate_per_resolution(self):
+        info = {"width":960, "decoder":"h264_qsv", "fields":"tt"}
+        for route in ("qsv","vaapi","hybrid"):
+            for height,rate in ((540,"1912500"),(360,"850000")):
+                encoder = tc.video_args(route,info,height)[2]
+                self.assertEqual(encoder[encoder.index("-b:v")+1],rate)
+        cpu = tc.video_args("cpu",info)[2]
+        self.assertEqual(cpu[cpu.index("-crf")+1],"23")
+        self.assertNotIn("-b:v",cpu)
 
     def test_sd_without_duration(self):
         stream = {"codec_type":"video", "codec_name": "mpeg2video", "display_aspect_ratio": "4:3",
@@ -84,7 +97,8 @@ class VideoTests(unittest.TestCase):
             info = tc.probe(Path("test.ts"))
         device, filters, _ = tc.video_args("qsv", info)
         self.assertIn("mpeg2_qsv", device)
-        self.assertIn("w=480:h=360", filters)
+        self.assertIn("w=720:h=540", filters)
+        self.assertEqual(info["poster_width"],480)
         self.assertIsNone(info["duration"])
         with patch.object(subprocess, "check_output", side_effect=subprocess.TimeoutExpired("ffprobe", 30)):
             self.assertEqual(tc.probe(Path("test.ts")), {})
@@ -136,10 +150,10 @@ class VideoTests(unittest.TestCase):
                          [("qsv","copy",2),("qsv","fast",2)])
 
     def test_rate_option_and_field_isolation(self):
-        meta = {"format":{"duration":1},"streams":[{"codec_name":"h264","width":640,"height":360}]}
+        meta = {"format":{"duration":1},"streams":[{"codec_name":"h264","width":960,"height":540}]}
         with patch.object(subprocess, "run") as run, patch.object(subprocess,"check_output",return_value=json.dumps(meta)):
             for speed in (4,2,1,0):
-                tc.encode(["-i","test.ts"],"test.mp4","vaapi",info={"width":640},speed=speed)
+                tc.encode(["-i","test.ts"],"test.mp4","vaapi",info={"width":960},speed=speed)
                 args = run.call_args.args[0]
                 self.assertIn("fast",args)
                 self.assertEqual(args.count("-readrate"),int(bool(speed)))
@@ -163,11 +177,11 @@ class VideoTests(unittest.TestCase):
             rows = media.benchmark()["rows"]
         self.assertEqual(len(rows),8)
         self.assertTrue(all("error" in r for r in rows[:4]))
-        self.assertEqual([r["height"] for r in rows[4:]],[360,360,540,360])
+        self.assertEqual([r["height"] for r in rows[4:]],[540,540,540,360])
         self.assertEqual((rows[4]["load"],rows[4]["perHour"],rows[4]["speed"],rows[4]["size"]),(75,900,3,3))
 
     def test_diagnostics_cover_full_routes(self):
-        info = {"width":640, "decoder":"h264_qsv", "fields":"tt", "duration":1}
+        info = {"width":960, "poster_width":640, "decoder":"h264_qsv", "fields":"tt", "duration":1}
         with patch.object(media, "qsv_available", return_value=True), \
              patch.object(media, "test_source", return_value=info), \
              patch.object(media, "encode", side_effect=[ValueError(), 1, 1, 1]) as encode, \
@@ -175,5 +189,5 @@ class VideoTests(unittest.TestCase):
             result = media.test_video()
         self.assertEqual([call.args[2] for call in encode.call_args_list], ["qsv","vaapi","hybrid","cpu"])
         self.assertIn("Mislukt", result["Intel Quick Sync"])
-        self.assertIn("1080i", result["Intel VAAPI"])
+        self.assertIn("1080i → 540p", result["Intel VAAPI"])
         self.assertEqual(thumb.call_args.kwargs["width"], 640)
