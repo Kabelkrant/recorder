@@ -295,7 +295,7 @@ function render() {
 }
 
 const syncActions={
-  pause:["Synchronisatie pauzeren","M6 5h4v14H6zM14 5h4v14h-4z"],
+  pause:["Synchronisatie onderbreken","M6 5h4v14H6zM14 5h4v14h-4z"],
   resume:["Synchronisatie hervatten","M7 4l12 8-12 8z"],
   "start/sync":["Nu synchroniseren","M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 15 3M4 13a8 8 0 0 0 15 3"],
   stop:["Synchronisatie stoppen","M5 5h14v14H5z"]
@@ -446,7 +446,7 @@ $("setup").onclick=()=>openTab("settings");
 $("sync").onclick=async()=>{
   const action=$("sync").dataset.action;
   if (action==="pause" && state.can_stop &&
-      !confirm("Pauzeren? Een lopende download wordt afgebroken en begint na hervatten opnieuw. Videoconversies gaan door.")) return;
+      !confirm("Synchronisatie onderbreken? Een lopende download wordt afgebroken en begint na hervatten opnieuw. Videoconversies gaan door.")) return;
   if (action==="stop" &&
       !confirm("Synchronisatie stoppen? De lopende download gaat verloren en begint de volgende keer opnieuw. Voltooide opnames blijven bewaard en videoconversies gaan door.")) return;
   $("sync").disabled=true;

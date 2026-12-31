@@ -55,7 +55,8 @@ if __name__ == "__main__":
             page.click("form button")
             sync = page.locator("header .bar > button")
             expect(sync).to_have_count(1)
-            expect(sync).to_have_accessible_name("Synchronisatie pauzeren")
+            expect(sync).to_have_accessible_name("Synchronisatie onderbreken")
+            expect(sync).to_have_css("background-color","rgba(0, 0, 0, 0)")
             expect(page.locator(".status button")).to_have_count(0)
             with page.expect_response("**/api/start/scan") as scan:
                 page.get_by_role("button", name="Vernieuw", exact=True).click()
@@ -161,7 +162,7 @@ if __name__ == "__main__":
             expect(download.locator("progress")).to_have_js_property("value",50)
             assert conversion.locator("progress").evaluate("p=>p.value") == 48
             assert page.evaluate("beforeUpdate===document.activeElement && beforeUpdate.parentNode.classList.contains('incoming')")
-            expect(sync).to_have_accessible_name("Synchronisatie pauzeren")
+            expect(sync).to_have_accessible_name("Synchronisatie onderbreken")
             for width in (1280, 1001, 801, 768, 421, 390, 375, 320):
                 page.set_viewport_size({"width":width,"height":810})
                 assert sync.bounding_box()["y"] < page.locator(".brand").bounding_box()["y"] + 20
@@ -209,7 +210,7 @@ if __name__ == "__main__":
             expect(sync).to_be_enabled()
             with page.expect_response("**/api/resume"):
                 sync.click()
-            expect(sync).to_have_accessible_name("Synchronisatie pauzeren")
+            expect(sync).to_have_accessible_name("Synchronisatie onderbreken")
             server.watch.online = True
             server.watch.due = server.time.monotonic()+180
             server.watch.pending[job["id"]] = {**job,"remote":"growing"}

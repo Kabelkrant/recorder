@@ -394,7 +394,7 @@ opnames opnieuw te downloaden of te converteren.
 
 De knop in de menubalk volgt **Instellingen → Algemeen → Synchronisatie**:
 
-- **Automatisch controleren aan:** kies **Synchronisatie pauzeren** om de
+- **Automatisch controleren aan:** kies **Synchronisatie onderbreken** om de
   lopende ronde en volgende controles te stoppen. De knop verandert in
   **Synchronisatie hervatten**. De pauze blijft na een herstart gelden.
 - **Automatisch controleren uit:** kies **Nu synchroniseren** voor één
