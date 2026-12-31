@@ -21,7 +21,13 @@ container=$(docker run -d "${network[@]}" --init "${security[@]}" \
     -v "$root/config:/config" -v "$root/data:/data" \
     recorder:test)
 trap 'docker logs "$container"; docker rm -f "$container" >/dev/null' EXIT
-curl -fsS --retry 6 --retry-connrefused --retry-max-time 30 "$url/" | grep -q 'Inloggen'
+# Docker kan de poort al doorsturen voordat Waitress luistert. De eerste
+# verbinding kan dan worden geweigerd (curl 7) of verbroken (curl 56).
+echo "Wacht op de inlogpagina ($mode)"
+curl -fsS --retry 20 --retry-all-errors --retry-delay 1 --retry-max-time 30 \
+    --max-time 3 --output "$root/login.html" "$url/"
+grep -q 'Inloggen' "$root/login.html"
+echo "Controleer authenticatie en bestandsrechten ($mode)"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api")" == 401 ]]
 [[ "$(stat -c '%a' "$root/config/toegangscode.txt")" == 600 ]]
 python3 - "$root/config/toegangscode.txt" "$url" <<'PY'
@@ -37,5 +43,6 @@ PY
 [[ "$(stat -c '%u' "$root/config/settings.json")" == "$(id -u)" ]]
 [[ ! -e "$root/config/humax.sqlite" ]]
 if [[ "$mode" == bridge ]]; then
+    echo "Test actieve FTP via de gepubliceerde Docker-poorten"
     python3 test_ftp.py "$gateway" "$container"
 fi
