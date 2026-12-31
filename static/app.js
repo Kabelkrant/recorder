@@ -74,13 +74,13 @@ function recordingRow(item) {
   const ready = item.proxy === "klaar";
   const thumb = node("span", undefined, "thumbnail");
   thumb.setAttribute("aria-hidden", "true");
-  if (ready) {
+  if (item.poster) {
     const image = node("img");
     image.alt = "";
     image.loading = "lazy";
     image.src = `/media/${item.id}/poster`;
     image.onerror = () => image.remove();
-    thumb.innerHTML = '<svg viewBox="0 0 24 24" class="play"><path d="M6 4l13 8-13 8z"/></svg>';
+    if (ready) thumb.innerHTML = '<svg viewBox="0 0 24 24" class="play"><path d="M6 4l13 8-13 8z"/></svg>';
     thumb.prepend(image);
   } else {
     thumb.innerHTML = '<svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 5v14M18 5v14M2 10h4m12 0h4M2 14h4m12 0h4"/></svg>';
@@ -251,7 +251,7 @@ async function refresh() {
     $("activity").textContent=state.activity ? state.activity+"…" : !state.configured ? "FTP nog instellen" :
       opts.windows.length ? "Dagelijks · "+opts.windows.map(w=>w.join("–")).join(", ") : "Planning uit";
     $("disk").textContent=size(state.free)+" vrij";
-    $("disk").title="Gemeten bij de laatste bibliotheekscan of videoconversie";
+    $("disk").title="Gemeten bij de laatste download, bibliotheekscan of videoconversie";
     $("report").textContent=state.report ? JSON.stringify(state.report,null,2) : "";
     $("copy").hidden=!state.report;
     const fingerprint=JSON.stringify([state.items,state.configured]);

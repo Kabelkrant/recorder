@@ -26,6 +26,9 @@ class ContainerTests(unittest.TestCase):
         mounts = patch.multiple(lib, DATA=root / "data", CONFIG=root / "config")
         mounts.start()
         self.addCleanup(mounts.stop)
+        video = patch.object(lib, "_converting", None)
+        video.start()
+        self.addCleanup(video.stop)
         lib.DATA.mkdir()
         lib.CONFIG.mkdir()
         env = patch.multiple(pref, OVERRIDES={}, LOCKS={})
@@ -307,7 +310,7 @@ class ContainerTests(unittest.TestCase):
             lib.put("encoder", mode)
             with patch.object(media, "qsv_available", return_value=available), \
                  patch.object(media, "encode", side_effect=fake_encode) as encode, \
-                 patch.object(subprocess, "run"), patch.object(lib, "finish"):
+                 patch.object(media, "thumbnail"), patch.object(lib, "publish_poster"), patch.object(lib, "finish"):
                 media.convert(row)
                 self.assertEqual([call.args[-1] for call in encode.call_args_list], calls)
 
@@ -329,7 +332,8 @@ class ContainerTests(unittest.TestCase):
              patch.object(lib, "load") as load, patch.object(shutil, "disk_usage") as usage, \
              patch.object(Path, "is_file") as check:
             for video in (False, True):
-                with patch.object(server.time, "sleep", side_effect=[None]*8+[StopIteration]), \
+                with patch.object(server.video_wakeup if video else server.time, "wait" if video else "sleep",
+                                  side_effect=[None]*8+[StopIteration]), \
                      patch.object(server.time, "monotonic", side_effect=range(0, 1000, 10)):
                     with self.assertRaises(StopIteration):
                         server.loop(video)
@@ -353,6 +357,78 @@ class ContainerTests(unittest.TestCase):
                 scan.assert_called_once_with()
                 self.assertFalse(server.busy.locked())
 
+    def test_worker_updates_one_recording(self):
+        import json
+        path = str(self.movie.relative_to(lib.DATA))
+        with patch.object(lib, "index") as scan, patch.object(server.video_wakeup, "set") as wake:
+            for args in (["../x.ts", self.number], [path, "other"], [path], ["x.ts", self.number]):
+                server.worker_line(lib.DOWNLOADED + json.dumps(args))
+            wake.assert_not_called()
+            server.worker_line(lib.DOWNLOADED + json.dumps([path, self.number]))
+            wake.assert_called_once_with()
+            scan.assert_not_called()
+        self.assertEqual(len(lib.overview()), 1)
+        self.assertNotIn(lib.DOWNLOADED, str(lib.events()))
+
+    def test_preview_before_transcoding(self):
+        item = lib.claim()
+        def thumbnail(source, target):
+            self.assertEqual(source, self.movie)
+            target.write_bytes(b"preview")
+        def encode(inputs, target, hardware):
+            lib.index()  # De eindscan mag de lopende conversie niet opnieuw inplannen.
+            self.assertIsNone(lib.claim())
+            view, = self.get().json["items"]
+            self.assertEqual(view["proxy"], "bezig")
+            self.assertTrue(view["poster"])
+            with self.get(f"/media/{self.number}/poster") as response:
+                self.assertEqual(response.data, b"preview")
+            self.assertEqual(self.get(f"/media/{self.number}/play").status_code, 404)
+            self.assertEqual(self.get(f"/media/{self.number}/proxy").status_code, 404)
+            lib.change(self.number, "lock")
+            target.write_bytes(b"proxy")
+            return 60
+        with patch.object(media, "thumbnail", side_effect=thumbnail), patch.object(media, "encode", side_effect=encode):
+            media.convert(item)
+        self.assertTrue(sc.read(self.movie)["locked"])
+        self.assertEqual(sc.read(self.movie)["proxy"], "klaar")
+        self.assertIsNone(lib.claim())
+
+    def test_preview_fallback_from_mp4(self):
+        def thumbnail(source, target, duration=None):
+            if source == self.movie:
+                raise ValueError("Geen tijdindex")
+            self.assertEqual(duration, 12)
+            target.write_bytes(b"jpg")
+        def encode(inputs, target, hardware):
+            target.write_bytes(b"proxy")
+            return 12
+        with patch.object(media, "thumbnail", side_effect=thumbnail) as preview, \
+             patch.object(media, "encode", side_effect=encode):
+            media.convert(lib.claim())
+        self.assertEqual(preview.call_count, 2)
+        self.assertTrue(lib.overview()[0]["poster"])
+        self.assertEqual(sc.read(self.movie)["proxy"], "klaar")
+
+    def test_changed_source_during_conversion(self):
+        item = lib.claim()
+        thumb = lib.DATA / "preview.jpg"
+        thumb.write_bytes(b"poster")
+        lib.publish_poster(item, thumb)
+        new = lib.DATA / "replacement"
+        new.write_bytes(b"nieuwe versie")
+        meta = sc.read(self.movie)
+        source = Path(meta["source"]["path"])
+        expected = {source: (new.stat().st_size, "Dec", "31", "20:00")}
+        humax.publish(lib.DATA, self.movie, source, source, expected,
+                      new, sc.stamp(self.movie), self.number, datetime.now())
+        lib.downloaded(str(self.movie.relative_to(lib.DATA)), self.number)
+        self.assertFalse(lib.overview()[0]["poster"])
+        self.assertEqual(self.get(f"/media/{self.number}/poster").status_code, 404)
+        self.assertFalse(lib.finish(item, {".mp4":lib.DATA/"old.mp4"}, "CPU", 90))
+        self.assertFalse(self.movie.with_suffix(".mp4").exists())
+        self.assertEqual(lib.overview()[0]["proxy"], "wachtrij")
+
     def test_manual_refresh_local_only(self):
         (lib.DATA / "Nieuw.ts").write_bytes(b"test")
         self.assertEqual(len(self.get().json["items"]), 1)
@@ -364,7 +440,10 @@ class ContainerTests(unittest.TestCase):
         self.assertEqual(len(self.get().json["items"]), 2)
 
     def test_removed_during_conversion_does_not_scan(self):
-        def removed(_):
+        def removed(item):
+            thumb = lib.DATA / "preview.jpg"
+            thumb.write_bytes(b"preview")
+            lib.publish_poster(item, thumb)
             self.movie.unlink()
             raise FileNotFoundError()
         with patch.object(media, "convert", side_effect=removed), patch.object(lib, "index") as scan:
@@ -574,6 +653,56 @@ class ContainerTests(unittest.TestCase):
         self.assertTrue(report["data"]["schrijven"])
         self.assertIn("aanmelden", report["FTP"])
         self.assertNotIn(self.movie.name, str(report))
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg ontbreekt")
+    def test_conversion_during_next_download(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import nullcontext
+        from threading import Event
+        from test_humax import Fake
+        import worker
+
+        lib.finish(lib.claim())  # De bestaande testopname staat buiten de wachtrij.
+        ftp = Fake()
+        ftp.payload = subprocess.check_output(media.FF + media.TEST + [
+            "-c:v", "mpeg2video", "-f", "mpegts", "pipe:1"])
+        ftp.files = {Path(f"{title}_20261231_{hour}00.ts"): (len(ftp.payload), "Dec", "31", f"{hour}:00")
+                     for title, hour in (("Eerste", 21), ("Tweede", 20))}
+        downloading, resume = Event(), Event()
+        def transfer(cmd, callback, size):
+            callback(ftp.payload[:100])
+            if "Tweede" in cmd:
+                downloading.set()
+                if not resume.wait(30):
+                    raise TimeoutError()
+            callback(ftp.payload[100:])
+            return "226 OK"
+        ftp.retrbinary = transfer
+        server.video_wakeup.clear()
+        with patch.object(humax, "connect", return_value=nullcontext(ftp)), \
+             patch.object(worker, "print", create=True, side_effect=lambda line, **kw: server.worker_line(line)), \
+             ThreadPoolExecutor(max_workers=1) as pool:
+            sync = pool.submit(humax.sync, None, lib.DATA, ftp.files, ftp.files, datetime.now(),
+                               humax.time.time()+120, on_complete=worker.notify)
+            try:
+                self.assertTrue(downloading.wait(5))
+                self.assertTrue(server.video_wakeup.is_set())
+                first, existing = self.get().json["items"]
+                self.assertEqual((first["title"], first["proxy"]), ("Eerste", "wachtrij"))
+                self.assertEqual(existing["id"], self.number)
+                with patch.object(lib, "publish_poster", wraps=lib.publish_poster) as preview:
+                    self.assertTrue(media.process_next())
+                    preview.assert_called_once()
+                for kind in ("poster", "play"):
+                    with self.get(f"/media/{first['id']}/{kind}") as response:
+                        self.assertEqual(response.status_code, 200)
+                        self.assertTrue(response.data)
+                self.assertFalse(sync.done())
+            finally:
+                resume.set()
+            self.assertEqual(sync.result(), 0)
+        self.assertEqual([(i["title"], i["proxy"]) for i in lib.overview()[:2]],
+                         [("Eerste", "klaar"), ("Tweede", "wachtrij")])
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg ontbreekt")
     def test_real_conversion(self):

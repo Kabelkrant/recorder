@@ -27,6 +27,7 @@ app.config.update(MAX_CONTENT_LENGTH=8192, SECRET_KEY=secrets.token_bytes(32),
                   SESSION_COOKIE_HTTPONLY=True, PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
                   SESSION_REFRESH_EACH_REQUEST=False)
 busy = threading.Lock()
+video_wakeup = threading.Event()
 activity = None
 
 
@@ -225,6 +226,8 @@ def video_options():
 def change(number, action):
     try:
         lib.change(number, action)
+        if action == "retry":
+            video_wakeup.set()
     except (KeyError, ValueError, FileNotFoundError):
         abort(404)
     return "", 204
@@ -236,7 +239,8 @@ def stream(number, kind):
         original, row = lib.current(number)
         if kind == "original":
             path, mime = original, "video/mp2t"
-        elif kind in ("proxy", "play", "poster") and row["proxy"] == "klaar":
+        elif ((kind == "poster" and lib.has_poster(row)) or
+              (kind in ("proxy", "play") and row["proxy"] == "klaar")):
             ext, mime = (".jpg", "image/jpeg") if kind == "poster" else (".mp4", "video/mp4")
             if not sc.owned(original, row, ext):
                 abort(404)
@@ -249,11 +253,28 @@ def stream(number, kind):
         abort(404)
 
 
+def worker_line(line):
+    if not line.startswith(lib.DOWNLOADED):
+        lib.log(line.strip())
+        return
+    try:
+        message = json.loads(line[len(lib.DOWNLOADED):])
+        if not isinstance(message, list) or len(message) != 2 or not all(isinstance(s, str) for s in message):
+            raise ValueError("Ongeldige melding")
+        lib.downloaded(*message)
+    except (OSError, ValueError, RuntimeError):
+        lib.log("Opname bij de eindscan opnieuw controleren.", "Systeem")
+        return
+    video_wakeup.set()
+    lib.log(f"Opname gedownload: {message[0]}")
+
+
 def execute(kind, end):
     global activity
     try:
         if kind == "Bibliotheek scannen":
             count = lib.index()
+            video_wakeup.set()
             lib.log(f"Bibliotheek gescand: {count} opnames.", "Systeem")
             return
         if kind == "Diagnose":
@@ -266,8 +287,9 @@ def execute(kind, end):
         cmd = [sys.executable, "-u", str(Path(__file__).with_name("worker.py")), str(end)]
         with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as proc:
             for line in proc.stdout:
-                lib.log(line.strip())
+                worker_line(line)
         lib.index()
+        video_wakeup.set()
         lib.log("Synchronisatie afgerond." if not proc.returncode else "Synchronisatie niet volledig.")
     except Exception as exc:
         lib.log("Taak afgebroken: " + type(exc).__name__, "Systeem")
@@ -316,13 +338,17 @@ def loop(video=False):
     while True:
         try:
             if video:
+                video_wakeup.clear()
                 if media.process_next():
                     continue
             else:
                 schedule(datetime.now())
         except Exception as exc:
             print("Achtergrondtaak:", type(exc).__name__, flush=True)
-        time.sleep(10)
+        if video:
+            video_wakeup.wait(10)
+        else:
+            time.sleep(10)
 
 
 if __name__ == "__main__":

@@ -264,9 +264,14 @@ Recorder en controleer de rechten na het opslaan nogmaals.
 3. Kies **Nu synchroniseren** en volg **Logboek**. Deze opdracht loopt
    standaard maximaal één uur vanaf het starten (`MANUAL_SYNC_MINUTES`), ook buiten de planning. Na de twee
    inventarisaties (90 seconden ertussen) worden de nieuwste opnames eerst
-   gekopieerd. De catalogus wordt na de synchronisatie bijgewerkt. Ook bij
-   een onderbreking worden reeds voltooide downloads opnieuw geïnventariseerd.
-4. Recorder maakt een MP4 en miniatuur. Klik op de miniatuur of op de regel
+   gekopieerd. Zodra een opname en de bijbehorende Humax-bestanden binnen
+   zijn, verschijnt de opname in de bibliotheek. Na afloop controleert
+   Recorder de hele bibliotheek, ook bij een onderbroken synchronisatie.
+4. Terwijl de volgende opname wordt gedownload, kan Recorder al een miniatuur
+   maken en daarna de 360p-video converteren. De videowachtrij verwerkt één
+   opname tegelijk. Lukt het niet om een beeld uit de `.ts` te halen, dan
+   probeert Recorder het opnieuw met de voltooide MP4. Het afspeelsymbool
+   verschijnt zodra de MP4 klaar is. Klik op de miniatuur of op de regel
    ernaast om een opname te openen. Met **↑** en **↓** ga je door de lijst,
    met **Enter** open je de geselecteerde opname. Het slotje rechts bedien
    je apart. **Origineel voor VLC** levert
@@ -317,7 +322,7 @@ onder `environment:`. Bestaande opnames blijven staan.
 
 Recorder scant de opnamemappen niet op een timer. De planner, de lege
 videowachtrij en de statusweergave gebruiken gegevens uit het geheugen.
-De vrije ruimte wordt bij een scan en na een conversie gemeten. Bij het
+De vrije ruimte wordt bij een scan, na een download en na een conversie gemeten. Bij het
 openen van miniaturen, afspelen, synchroniseren, converteren of opslaan
 van instellingen kunnen schijven wel actief worden. Pas je bestanden in
 `config` handmatig aan, herstart dan de container.

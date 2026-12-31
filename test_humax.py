@@ -38,11 +38,26 @@ class Tests(unittest.TestCase):
         self.target = self.root / "2026-12-30/Film.ts"
         self.now = datetime(2026, 12, 31, 1, 1)
 
-    def run_sync(self, first=None, layout="YYYY-MM-DD"):
+    def run_sync(self, first=None, layout="YYYY-MM-DD", on_complete=None):
         files = self.ftp.files
         with patch.object(h, "connect", return_value=contextlib.nullcontext(self.ftp)):
             return h.sync(None, self.root, files if first is None else first,
-                          files, self.now, h.time.time() + 3600, layout)
+                          files, self.now, h.time.time() + 3600, layout, on_complete=on_complete)
+
+    def test_notify_only_after_complete_set(self):
+        self.ftp.files[self.source.with_suffix(".nts")] = (3, "Dec", "30", "19:44")
+        completed = []
+        def ready(path, number):
+            self.assertEqual(self.ftp.calls, 2)
+            self.assertTrue(self.target.with_suffix(".nts").exists())
+            completed.append((path, number))
+        self.run_sync(on_complete=ready)
+        self.run_sync(on_complete=ready)
+        self.assertEqual(completed, [(self.target.relative_to(self.root), sc.read(self.target)["id"])])
+
+    def test_no_notification_after_incomplete_download(self):
+        self.ftp.payload = b"ab"
+        self.run_sync(on_complete=lambda *_: self.fail("Onvolledige opname gemeld"))
 
     def test_date(self):
         date = h.recorded(Path("Voorbeeld_20261230_2044.ts"))

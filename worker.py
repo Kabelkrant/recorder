@@ -2,12 +2,17 @@
 from datetime import datetime
 import fcntl
 import ftplib
+import json
 import signal
 import sys
 import time
 
 import humax
 import library as lib
+
+
+def notify(path, number):
+    print(lib.DOWNLOADED + json.dumps([str(path), number]), flush=True)
 
 
 def run(end):
@@ -34,7 +39,8 @@ def run(end):
         with humax.connect(config) as ftp:
             second = humax.scan(ftp)
         lib.observe(first, second)
-        result = humax.sync(config, lib.DATA, first, second, now, end, lib.options()["layout"])
+        result = humax.sync(config, lib.DATA, first, second, now, end, lib.options()["layout"],
+                            on_complete=notify)
         if not result and first == second and second:
             # Voorkom dat de wekker een lokale opruiming halverwege afbreekt.
             signal.setitimer(signal.ITIMER_REAL, 0)

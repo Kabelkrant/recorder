@@ -44,10 +44,18 @@ if __name__ == "__main__":
                 page.get_by_role("button", name="Vernieuw", exact=True).click()
             assert scan.value.status == 202
             rows = page.locator("#recordings > li")
-            page.wait_for_function("document.querySelector('.thumbnail img')?.naturalWidth > 0")
+            rows.first.locator(".thumbnail img").evaluate("img => img.decode()")
             assert rows.count() == 2
             assert "120 min" in rows.first.inner_text()
             assert "In wachtrij" in rows.last.inner_text()
+            converting = lib.claim()
+            poster.write_bytes(test.movie.with_suffix(".jpg").read_bytes())
+            lib.publish_poster(converting, poster)
+            page.evaluate("refresh()")
+            rows.last.locator(".thumbnail img").evaluate("img => img.decode()")
+            assert "Proxy maken" in rows.last.inner_text()
+            assert rows.last.locator(".play, .quality").count() == 0
+            assert rows.first.locator(".play").count() == 1
             for width in (1280, 375):
                 page.set_viewport_size({"width":width,"height":810})
                 first, second = rows.first.bounding_box(), rows.last.bounding_box()

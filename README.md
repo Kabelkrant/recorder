@@ -160,7 +160,12 @@ verschillende Humax-mappen krijgt de volgende opname een volgnummer.
 **Verwijder je een volledige set lokaal terwijl de opname nog op de Humax
 staat, dan downloadt Recorder haar bij de volgende synchronisatie opnieuw.**
 
-Recorder leest de bibliotheek bij het starten en na een synchronisatie.
+Elke volledig overgedragen opname verschijnt al tijdens de synchronisatie
+in de bibliotheek. Terwijl de volgende opname binnenkomt, kan Recorder
+de miniatuur en daarna de 360p-video maken. Er loopt maximaal één download
+en één videoconversie tegelijk.
+
+Recorder leest de volledige bibliotheek bij het starten en na een synchronisatie.
 Heb je zelf bestanden aangepast? Klik boven de opnames op **Vernieuw** om
 alleen de lokale mappen opnieuw te lezen. Er is geen periodieke scan, zodat
 de NAS-schijven in rust kunnen gaan. Zie [bestandsbeheer en herstel](INSTALLATIE.md#5-bewaren-en-herstellen).

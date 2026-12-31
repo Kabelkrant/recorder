@@ -42,6 +42,24 @@ def encode(inputs, target, hardware):
     return float(meta["format"]["duration"])
 
 
+def thumbnail(source, target, duration=None):
+    inputs = ["-protocol_whitelist", "file"]
+    if duration is None:
+        inputs += ["-f", "mpegts"]
+    offset = 30 if duration is None else min(30, duration / 3)
+    # Korte opnames en TS-bestanden zonder tijdindex: probeer het eerste
+    # decodeerbare beeld als vooruitspoelen geen beeld oplevert.
+    for seek in (["-ss", str(offset)], []):
+        target.unlink(missing_ok=True)
+        result = subprocess.run(FF + seek + inputs + ["-i", str(source), "-map", "0:v:0",
+                                "-frames:v", "1", "-vf", "scale=trunc(360*dar/2)*2:360,setsar=1",
+                                "-q:v", "4", "-update", "1", str(target)],
+                                timeout=60, stderr=subprocess.DEVNULL)
+        if not result.returncode and target.is_file() and target.stat().st_size:
+            return
+    raise ValueError("Geen miniatuur")
+
+
 def convert(row):
     source = sc.safe(lib.DATA, row["path"])
     for ext in sc.DERIVED:
@@ -49,11 +67,22 @@ def convert(row):
             raise FileExistsError("Onbekend bijbestand")
     with tempfile.TemporaryDirectory(dir=source.parent, prefix=".recorder-") as work:
         thumb = Path(work) / "preview.jpg"
-        outputs = {".jpg": thumb}
+        outputs = {}
+        poster = row["poster"] and sc.owned(source, row, ".jpg")
         if row["duration"] and sc.owned(source, row, ".mp4"):
             movie = source.with_suffix(".mp4")
             duration, codec = row["duration"], row["codec"]
         else:
+            if not poster:
+                try:
+                    thumbnail(source, thumb)
+                except (subprocess.SubprocessError, ValueError, OSError):
+                    # Sommige TS-bestanden hebben geen bruikbare tijdindex.
+                    # Probeer na de conversie opnieuw vanuit de MP4.
+                    pass
+                else:
+                    lib.publish_poster(row, thumb)
+                    poster = True
             movie = outputs[".mp4"] = Path(work) / "proxy.mp4"
             inputs = ["-protocol_whitelist", "file", "-f", "mpegts", "-i", str(source)]
             hardware = lib.options()["encoder"] == "auto" and qsv_available()
@@ -66,11 +95,11 @@ def convert(row):
                 hardware = False
                 duration = encode(inputs, movie, False)
             codec = "Quick Sync" if hardware else "CPU"
-        subprocess.run(FF + ["-ss", str(min(30, duration / 3)), "-protocol_whitelist", "file",
-                             "-i", str(movie), "-frames:v", "1", "-q:v", "4", str(thumb)],
-                       timeout=60, check=True, stderr=subprocess.DEVNULL)
-        lib.finish(row, outputs, codec, duration)
-        lib.log(f"360p gereed via {codec}: {row['title']}", "Video")
+        if not poster:
+            thumbnail(movie, thumb, duration)
+            outputs[".jpg"] = thumb
+        if lib.finish(row, outputs, codec, duration):
+            lib.log(f"360p gereed via {codec}: {row['title']}", "Video")
 
 
 def process_next():

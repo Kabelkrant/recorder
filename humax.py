@@ -273,7 +273,7 @@ def publish(dest, movie, video, path, expected, temp, stamp, identity, date):
         return meta["id"]
 
 
-def sync(config, dest, first, second, now, end, layout="YYYY-MM-DD"):
+def sync(config, dest, first, second, now, end, layout="YYYY-MM-DD", *, on_complete=None):
     known = sc.managed(dest)
     videos = [p for p in second if p.suffix.lower() == ".ts"]
     speed = None
@@ -340,6 +340,9 @@ def sync(config, dest, first, second, now, end, layout="YYYY-MM-DD"):
                         speed = rate
                         print("Snelheid: %.2f MB/s" % (rate / 1e6))
                     copied += 1
+            # Pas melden na de gecontroleerde overdracht van de hele set.
+            if on_complete:
+                on_complete(movie.relative_to(dest), identity)
         except Changed:
             print("Gewijzigd of onvolledig, uitgesteld:", video)
             delayed += 1

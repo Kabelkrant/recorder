@@ -13,6 +13,7 @@ import sidecar as sc
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 CONFIG = Path(os.environ.get("CONFIG_DIR", "/config"))
 DEFAULTS = pref.DEFAULTS
+DOWNLOADED = "@recorder:download "
 _items = {}
 _converting = None
 _settings = None
@@ -105,12 +106,18 @@ def configured(opts=None):
     return bool((opts or options())["host"] and pin_set())
 
 
+def has_poster(meta):
+    # Bij een opnieuw gedownloade .ts kan de vorige JPG nog op schijf staan.
+    return meta["proxy"] == "klaar" or meta.get("poster_for") == meta["local"][".ts"]
+
+
 def row(video, meta):
-    return {**meta, "path": str(video.relative_to(DATA)), "size": meta["local"][".ts"][0]}
+    return {**meta, "path": str(video.relative_to(DATA)), "size": meta["local"][".ts"][0],
+            "poster": has_poster(meta) and sc.owned(video, meta, ".jpg")}
 
 
 def overview():
-    keys = ("id", "title", "recorded", "size", "locked", "missing", "proxy", "codec", "duration")
+    keys = ("id", "title", "recorded", "size", "locked", "missing", "proxy", "codec", "duration", "poster")
     items = [{**{k: r[k] for k in keys}, "managed": bool(r["source"])}
              for r in _items.copy().values()]
     return sorted(items, key=lambda r: r["recorded"], reverse=True)
@@ -166,6 +173,24 @@ def index():
     return len(found)
 
 
+def downloaded(path, number):
+    """Werk alleen de gemelde opname bij. De eindscan vangt verplaatsingen op."""
+    global free_bytes
+    relative = Path(path)
+    if (relative.is_absolute() or relative.suffix.lower() != ".ts" or relative.name.startswith(".")
+            or any(part.startswith((".", "#", "@")) for part in relative.parent.parts)):
+        raise ValueError("Ongeldig opnamepad")
+    with sc.locked(DATA):
+        video = sc.safe(DATA, relative)
+        meta = sc.read(video)
+        if not meta or meta["id"] != number or not meta["source"] or not sc.owned(video, meta, ".ts"):
+            raise ValueError("Opname ontbreekt of is gewijzigd")
+        if number in _items and _items[number]["path"] != path:
+            raise ValueError("Dubbele opname-ID")
+        _items[number] = row(video, meta)
+        free_bytes = shutil.disk_usage(DATA).free
+
+
 def current(number):
     """Lees vlak vóór bewerken opnieuw, ook als de worker intussen heeft geschreven."""
     item = _items[number]
@@ -214,27 +239,44 @@ def claim():
         return _items[_converting]
 
 
+def store_outputs(video, meta, outputs):
+    for ext in outputs:
+        target = video.with_suffix(ext)
+        if sc.stamp(target) and not sc.owned(video, meta, ext):
+            raise FileExistsError("Onbekend bijbestand")
+    for ext, temp in outputs.items():
+        target = video.with_suffix(ext)
+        temp.replace(target)
+        meta["local"][ext] = sc.stamp(target)
+    if ".jpg" in outputs:
+        meta["poster_for"] = meta["local"][".ts"]
+
+
+def publish_poster(item, thumb):
+    """Maak de miniatuur al zichtbaar terwijl de videotaak actief blijft."""
+    with sc.locked(DATA):
+        video, meta = current(item["id"])
+        if meta["local"][".ts"] != item["local"][".ts"] or meta["proxy"] != "bezig":
+            raise ValueError("Opname is intussen vervangen")
+        store_outputs(video, meta, {".jpg": thumb})
+        update(video, meta)
+
+
 def finish(item, outputs=None, codec=None, duration=None):
     global _converting, free_bytes
     with sc.locked(DATA):
         try:
             video, meta = current(item["id"])
             if meta["local"][".ts"] != item["local"][".ts"]:
-                return
-            if outputs:
-                for ext in outputs:
-                    target = video.with_suffix(ext)
-                    if sc.stamp(target) and not sc.owned(video, meta, ext):
-                        raise FileExistsError("Onbekend bijbestand")
-                for ext, temp in outputs.items():
-                    target = video.with_suffix(ext)
-                    temp.replace(target)
-                    meta["local"][ext] = sc.stamp(target)
+                return False
+            if outputs is not None:
+                store_outputs(video, meta, outputs)
                 meta.update(proxy="klaar", codec=codec, duration=duration)
                 free_bytes = shutil.disk_usage(DATA).free
             else:
                 meta["proxy"] = "fout"
             update(video, meta)
+            return True
         finally:
             _converting = None
 
@@ -242,9 +284,13 @@ def finish(item, outputs=None, codec=None, duration=None):
 def discard_stale(item):
     """Een tijdens conversie verdwenen set pas bij de volgende scan weer zoeken."""
     global _converting
-    if _items.get(item["id"]) is item:
-        _items.pop(item["id"], None)
-    _converting = None
+    with sc.locked(DATA):
+        # Na publicatie van de miniatuur is de rij in het geheugen vervangen.
+        latest = _items.get(item["id"])
+        if (latest and latest["proxy"] == "bezig" and latest["path"] == item["path"]
+                and latest["local"][".ts"] == item["local"][".ts"]):
+            _items.pop(item["id"], None)
+        _converting = None
 
 
 def observe(first, second, complete=False, now=None):
