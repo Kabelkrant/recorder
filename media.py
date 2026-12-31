@@ -10,10 +10,11 @@ import threading
 import time
 
 import humax
+import incoming
 import library as lib
 import preview
 import sidecar as sc
-from transcode import (AUDIO, FF, INTERLACED, LABELS, RENDER, TEST, TS, VAAPI, Progress,
+from transcode import (AUDIO, FF, INTERLACED, LABELS, PIPE, PROBE_LIMIT, RENDER, TEST, TS, VAAPI, Progress,
                        audio_mode, encode, inspect_file, probe, supports_qsv, technical, va_filter)
 
 _progress = None
@@ -27,13 +28,24 @@ def qsv_available():
 
 def progress():
     current = _progress
+    if current and current.transfer and current.transfer.cancelled:
+        return None
     return current.snapshot() if current else None
+
+
+def incoming_poster(number):
+    current = _progress
+    if current and current.number == number and current.transfer and not current.transfer.cancelled:
+        return current.poster
+    return None
 
 
 def preview_part(number, key, name):
     current = _progress
     stream = current.preview if current and current.number == number else None
     if stream and stream.key == key:
+        if current.transfer and current.transfer.cancelled:
+            raise KeyError(number)
         try:
             return stream.read(name)
         except FileNotFoundError:
@@ -89,8 +101,9 @@ def details(number, proxy):
 
 def thumbnail(source, target, duration=None, *, width=None):
     inputs = ["-protocol_whitelist", "file"]
+    sample = source if isinstance(source, bytes) else None
     if duration is None:
-        inputs += ["-f", "mpegts"]
+        inputs = PIPE if sample is not None else TS
     if width:
         inputs = VAAPI + inputs
         image = ["-vf", va_filter(width), "-c:v", "mjpeg_vaapi", "-global_quality", "80"]
@@ -99,11 +112,11 @@ def thumbnail(source, target, duration=None, *, width=None):
     offset = 30 if duration is None else min(30, duration / 3)
     # Korte opnames en TS-bestanden zonder tijdindex: probeer het eerste
     # decodeerbare beeld als vooruitspoelen geen beeld oplevert.
-    for seek in (["-ss", str(offset)], []):
+    for seek in ([[]] if sample is not None else [["-ss", str(offset)], []]):
         target.unlink(missing_ok=True)
-        result = subprocess.run(FF + seek + inputs + ["-i", str(source), "-map", "0:v:0",
+        result = subprocess.run(FF + seek + inputs + ["-i", "pipe:0" if sample is not None else str(source), "-map", "0:v:0",
                                 "-frames:v", "1", *image, "-update", "1", str(target)],
-                                timeout=60, stderr=subprocess.DEVNULL)
+                                input=sample, timeout=60, stderr=subprocess.DEVNULL)
         if not result.returncode and target.is_file() and target.stat().st_size:
             return
     raise ValueError("Geen miniatuur")
@@ -138,14 +151,21 @@ def make_proxy(row, source, movie, paths, info, progress, options):
     speed = options["speed"]
     for route in paths:
         while True:
+            if progress.transfer:
+                progress.transfer.check()
             progress.start(LABELS[route])
             limit = f" · limiet {speed}×" if speed else ""
             lib.log(f"360p gestart via {LABELS[route]} · {AUDIO[audio]}{limit}: {row['title']}", "Video")
             try:
-                duration = encode(TS + ["-i", str(source)], movie, route, info=info, progress=progress,
+                inputs = PIPE + ["-i", "pipe:0"] if progress.transfer else TS + ["-i", str(source)]
+                duration = encode(inputs, movie, route, info=info, progress=progress,
                                   speed=speed, audio=audio, preview=True)
                 return duration, route, audio
             except FF_ERRORS as exc:
+                if progress.transfer:
+                    progress.transfer.check()
+                if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+                    raise
                 stream, progress.preview = progress.preview, None
                 if stream:
                     stream.index.unlink(missing_ok=True)
@@ -159,6 +179,89 @@ def make_proxy(row, source, movie, paths, info, progress, options):
                 lib.log(f"{LABELS[route]} mislukt ({type(exc).__name__}): {row['title']}", "Video")
                 break
     raise HardwareRequired("Volledige videoversnelling mislukt")
+
+
+def conversion_stats(job, duration, audio):
+    elapsed = max(time.monotonic() - job.started, 0.001)
+    stats = f" in {elapsed:.1f} s (gemiddeld {duration / elapsed:.2f}×) · {AUDIO[audio]}"
+    if job.wall:
+        stats += (f" · FFmpeg: {job.cpu:.1f} CPU-s ({100*job.cpu/job.wall:.0f}%, "
+                  f"{3600*job.cpu/duration:.0f} CPU-s/uur video)")
+    return stats
+
+
+def publish(row, outputs, info, job, duration, route, codec, stats):
+    hls = None
+    if job and job.preview:
+        hls = {"key": job.preview.key, "index": job.preview.playlist.index}
+    if lib.finish(row, outputs, codec, duration, pipeline=route, original_info=info.get("technical"),
+                  proxy_info=job.proxy_info if job else None, hls=hls):
+        lib.log(f"360p gereed via {LABELS.get(route, codec)}{stats}: {row['title']}", "Video")
+
+
+def analyse_incoming(transfer):
+    # Een TS kan midden in een beeldgroep beginnen, vóór de eerste
+    # bruikbare beeldparameters. Wacht zonder schijfmetingen op meer data.
+    limit = humax.VIDEO_BLOCK
+    while True:
+        sample = transfer.sample(limit)
+        info = probe(sample)
+        if info:
+            return sample, info
+        if limit >= min(transfer.size, PROBE_LIMIT):
+            raise ValueError("Onvoldoende brongegevens")
+        del sample
+        limit = min(2 * limit, PROBE_LIMIT)
+
+
+def process_incoming(transfer):
+    """Voorlopige uitvoer blijft in de werkmap tot de hele set is bevestigd."""
+    global _progress
+    if not transfer.begin():
+        return False
+    try:
+        options = lib.options()
+        sample, info = analyse_incoming(transfer)
+        paths = routes(options["encoder"], info, options["intel"])
+        transfer.check()
+        job = _progress = Progress(transfer.number, None, transfer)
+        with sc.video_workspace(transfer.directory) as work:
+            thumb, movie = work / "preview.jpg", work / "proxy.mp4"
+            try:
+                width = info["width"] if paths[0] in ("qsv","vaapi") else None
+                thumbnail(sample, thumb, width=width)
+                job.poster = thumb.read_bytes()
+            except FF_ERRORS:
+                pass
+            del sample
+            duration, route, audio = make_proxy({"title":transfer.title}, None, movie, paths, info, job, options)
+            # De pijp kan pas succesvol sluiten na worker.notify en lib.claim.
+            row = transfer.row
+            source = sc.safe(lib.DATA, row["path"])
+            full = probe(source)
+            if full and (full["width"] != info["width"] or bool(full["audio"]) != bool(info["audio"])):
+                raise ValueError("Afwijkende bronanalyse")
+            if not job.poster:
+                thumbnail(movie, thumb, duration)
+            publish(row, {".mp4":movie, ".jpg":thumb}, full, job, duration, route,
+                    "CPU" if route == "cpu" else "Quick Sync", conversion_stats(job, duration, audio))
+    except incoming.Cancelled:
+        pass
+    except Exception as exc:
+        # Ook na een fout aan de encoderzijde mag FTP ongestoord verder.
+        transfer.close()
+        if transfer.row:
+            try:
+                lib.finish(transfer.row, retry=True)
+            except (OSError, KeyError, ValueError):
+                lib.discard_stale(transfer.row)
+        if not transfer.cancelled:
+            lib.log(f"Vroege conversie uitgesteld tot na download ({type(exc).__name__}): {transfer.title}", "Video")
+    finally:
+        transfer.close()
+        _progress = None
+        lib.measure_free()
+    return True
 
 
 def convert(row):
@@ -210,22 +313,13 @@ def _convert(row):
                     poster = True
             movie = outputs[".mp4"] = work / "proxy.mp4"
             duration, route, audio = make_proxy(row, source, movie, paths, info, job, options)
-            elapsed = max(time.monotonic() - job.started, 0.001)
-            stats = f" in {elapsed:.1f} s (gemiddeld {duration / elapsed:.2f}×) · {AUDIO[audio]}"
-            if job.wall:
-                stats += (f" · FFmpeg: {job.cpu:.1f} CPU-s ({100*job.cpu/job.wall:.0f}%, "
-                          f"{3600*job.cpu/duration:.0f} CPU-s/uur video)")
+            stats = conversion_stats(job, duration, audio)
             # Behoud het oude metadataveld voor eerdere versies van Recorder.
             codec = "CPU" if route == "cpu" else "Quick Sync"
         if not poster:
             thumbnail(movie, thumb, duration)
             outputs[".jpg"] = thumb
-        hls = None
-        if not reuse and job.preview:
-            hls = {"key": job.preview.key, "index": job.preview.playlist.index}
-        if lib.finish(row, outputs, codec, duration, pipeline=route, original_info=info.get("technical"),
-                      proxy_info=None if reuse else job.proxy_info, hls=hls):
-            lib.log(f"360p gereed via {LABELS.get(route, codec)}{stats}: {row['title']}", "Video")
+        publish(row, outputs, info, None if reuse else job, duration, route, codec, stats)
 
 
 def process_next():

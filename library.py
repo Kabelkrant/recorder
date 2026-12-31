@@ -19,6 +19,7 @@ CONFIG = Path(os.environ.get("CONFIG_DIR", "/config"))
 DEFAULTS = pref.DEFAULTS
 DOWNLOADED = "@recorder:download "
 DOWNLOADING = "@recorder:progress "
+INCOMING = "@recorder:video "
 _items = {}
 _converting = None
 _settings = None
@@ -325,13 +326,14 @@ def change(number, action):
         update(video, meta)
 
 
-def claim():
+def claim(number=None, expected=None):
     global _converting
     # Open zelfs de map voor het bestandsslot niet als er geen werk is.
     if _converting or not any(r["proxy"] == "wachtrij" for r in _items.copy().values()):
         return None
     with sc.locked(DATA):
-        queue = (r for r in _items.values() if r["proxy"] == "wachtrij")
+        queue = (r for r in _items.values() if r["proxy"] == "wachtrij"
+                 and (number is None or r["id"] == number))
         item = max(queue, key=lambda r: r["recorded"], default=None)
         if not item or _converting:
             return None
@@ -340,6 +342,10 @@ def claim():
         except (KeyError, ValueError):
             _items.pop(item["id"], None)
             return None
+        if expected is not None:
+            info = video.stat()
+            if (info.st_dev, info.st_ino, info.st_size) != expected or meta["proxy"] != "wachtrij":
+                return None
         meta["proxy"] = "bezig"
         update(video, meta)
         _converting = meta["id"]
@@ -377,7 +383,8 @@ def measure_free():
         pass  # Behoud de vorige meting bij een tijdelijk onbereikbaar volume.
 
 
-def finish(item, outputs=None, codec=None, duration=None, *, pipeline=None, original_info=None, proxy_info=None, hls=None):
+def finish(item, outputs=None, codec=None, duration=None, *, pipeline=None, original_info=None, proxy_info=None,
+           hls=None, retry=False):
     global _converting
     with sc.locked(DATA):
         try:
@@ -398,7 +405,7 @@ def finish(item, outputs=None, codec=None, duration=None, *, pipeline=None, orig
                 if pipeline:
                     meta["pipeline"] = pipeline
             else:
-                meta["proxy"] = "fout"
+                meta["proxy"] = "wachtrij" if retry else "fout"
             update(video, meta)
             return True
         finally:

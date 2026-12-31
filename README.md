@@ -24,7 +24,7 @@ maakt automatisch een lichte 360p-versie voor de browser.
 - Informatie per opname: Humax-programmagids, technische gegevens van het
   origineel en van de proxy.
 - H.264 op 360p met AAC, miniaturen, voortgang en optionele Intel-videoversnelling.
-- Al tijdens de conversie [kijken en doorspoelen](INSTALLATIE.md#afspelen-tijdens-de-conversie)
+- Al tijdens de download [kijken en doorspoelen](INSTALLATIE.md#afspelen-tijdens-de-conversie)
   tot het laatste complete fragment.
 - Originele `.ts` voor VLC en de kleinere `.mp4` afzonderlijk downloaden.
 - Logboek en ingebouwde diagnose voor FTP, opslag en video-encoding.
@@ -197,12 +197,13 @@ betekent dat het bestand groeit. Na minstens twee gelijke metingen over
 minimaal 90 seconden begint de download. In de opnameregel
 zie je de download in blauw en de conversie naar 360p in mintgroen, met
 snelheid en geschatte resterende tijd zodra die bekend zijn. Kies **In
-verwerking** om alleen actieve opnames te zien. Terwijl de volgende opname
-binnenkomt, kan Recorder voor de vorige al een miniatuur en een proxy maken.
+verwerking** om alleen actieve opnames te zien. Als de encoder vrij is, maakt
+Recorder al tijdens de download van dezelfde opname een miniatuur en een proxy.
 Er loopt maximaal één download vanaf de Humax en één videoconversie tegelijk.
+Is de encoder nog bezig met een eerdere opname, dan gaat de download door.
 
-Zodra de download klaar is en de eerste twee videofragmenten beschikbaar
-zijn, verschijnt een mintgroen afspeelsymbool. De afspeelbalk toont hoeveel
+Zodra de eerste twee videofragmenten beschikbaar zijn, verschijnt een
+mintgroen afspeelsymbool. De afspeelbalk toont hoeveel
 je al hebt bekeken en hoe ver je kunt doorspoelen. De speler blijft na
 de conversie dezelfde HLS-stream gebruiken. Alle fragmenten staan in één
 `.mp4`, met de index in de bijbehorende `.json`. Bestaande gewone MP4’s

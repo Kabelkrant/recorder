@@ -1,8 +1,10 @@
 """FFmpeg-opdrachten voor Intel-video en CPU, met voortgang via een pijp."""
+from contextlib import nullcontext
 import json
 from fractions import Fraction
 import math
 import os
+import select
 import subprocess
 import threading
 import time
@@ -14,7 +16,10 @@ from preview import Preview
 RENDER = "/dev/dri/renderD128"
 FF = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-threads", "2", "-filter_threads", "1"]
 TEST = ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=1"]
-TS = ["-protocol_whitelist", "file", "-f", "mpegts"]
+PROBE_LIMIT = 8 * 1024**2
+MPEGTS = ["-f", "mpegts", "-probesize", str(PROBE_LIMIT)]
+TS = ["-protocol_whitelist", "file", *MPEGTS]
+PIPE = ["-protocol_whitelist", "pipe", *MPEGTS]
 LABELS = {"qsv": "Intel Quick Sync", "vaapi": "Intel VAAPI",
           "hybrid": "Quick Sync + CPU", "cpu": "CPU"}
 DECODERS = {"h264": "h264_qsv", "mpeg2video": "mpeg2_qsv", "hevc": "hevc_qsv"}
@@ -26,12 +31,16 @@ AUDIO = {"copy": "AAC gekopieerd", "fast": "AAC snel", "standard": "AAC standaar
 
 def inspect_file(path, *, proxy=False):
     inputs = ["-protocol_whitelist", "file", "-f", "mov"] if proxy else TS
+    sample = path if isinstance(path, bytes) else None
+    if sample is not None:
+        inputs = PIPE
     return json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", *inputs, "-show_entries",
         "stream=codec_type,codec_name,profile,channels,channel_layout,sample_rate,display_aspect_ratio,"
         "width,height,field_order,pix_fmt,avg_frame_rate,r_frame_rate,nb_frames,bit_rate:"
         "stream_tags=language:format=duration,bit_rate",
-        "-of", "json", str(path)], timeout=30, stderr=subprocess.DEVNULL))
+        "-of", "json", "pipe:0" if sample is not None else str(path)],
+        input=sample, timeout=30, stderr=subprocess.DEVNULL))
 
 
 def technical(info):
@@ -138,9 +147,11 @@ def video_args(route, info):
 
 class Progress:
     """Eén conversie tegelijk. Publiceer complete momentopnamen in het geheugen."""
-    def __init__(self, number, duration):
+    def __init__(self, number, duration, transfer=None):
         self.number = number
         self.duration = duration
+        self.transfer = transfer
+        self.poster = None
         self.started = time.monotonic()
         self.start("Miniatuur")
 
@@ -167,40 +178,66 @@ class Progress:
 
     def snapshot(self):
         result = {**self.state, "duration": self.duration, "elapsed": int(time.monotonic() - self.started)}
+        if self.transfer:
+            data = self.transfer
+            result.update(incoming=not data.row, poster=bool(self.poster))
+            if not self.duration and data.position:
+                # De volledige tijdindex ontbreekt nog. Geef geen exacte tijd
+                # voor een variabele bitrate; toon het ingelezen aandeel.
+                result.update(percent=min(99, 100*data.position//data.size), byBytes=True)
         stream = self.preview
         if stream and stream.playlist:
             result.update(preview=stream.key, available=stream.playlist.seconds)
         return result
 
 
+def read_progress(pipe, progress):
+    fields = {}
+    pending = b""
+    while True:
+        if progress.transfer:
+            progress.transfer.protect_download()
+        # Bij een stilstaande FTP-overdracht schrijft FFmpeg geen voortgang.
+        # Haal ook het laatste afgesloten fragment vóór die pauze op.
+        if progress.transfer and not select.select([pipe], [], [], 1)[0]:
+            if progress.preview:
+                progress.preview.update()
+            continue
+        data = os.read(pipe.fileno(), 8192)
+        if not data:
+            break
+        *lines, pending = (pending + data).split(b"\n")
+        for line in lines:
+            key, _, value = line.decode("ascii", "replace").strip().partition("=")
+            if key == "progress":
+                progress.report(fields)
+                fields = {}
+            elif key in ("out_time_us", "speed"):
+                fields[key] = value.strip()
+
+
 def run_video(args, progress, timeout=12 * 3600):
     # Een blokkerende readline mag de tijdslimiet niet uitschakelen.
     start = time.monotonic()
+    transfer = progress.transfer
     with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          text=True, encoding="ascii", errors="replace") as proc:
+                          stdin=subprocess.PIPE if transfer else subprocess.DEVNULL) as proc:
         timer = threading.Timer(timeout, proc.kill)
         timer.daemon = True
         timer.start()
         try:
-            fields = {}
-            for line in proc.stdout:
-                key, _, value = line.strip().partition("=")
-                if key == "progress":
-                    progress.report(fields)
-                    fields = {}
-                elif key in ("out_time_us", "speed"):
-                    fields[key] = value.strip()
-            # Meet uitsluitend dit FFmpeg-proces, ook als tegelijk FTP of ffprobe draait.
-            try:
-                _, status, usage = os.wait4(proc.pid, 0)
-                proc.returncode = os.waitstatus_to_exitcode(status)
-                progress.cpu = usage.ru_utime + usage.ru_stime
-                progress.wall = time.monotonic() - start
-            except ChildProcessError:
-                # Bij een time-out kan Popen.kill() de exitstatus al hebben opgehaald.
-                raise subprocess.TimeoutExpired(args, timeout) from None
-            if proc.returncode:
-                raise subprocess.CalledProcessError(proc.returncode, "ffmpeg")
+            with transfer.pipe(proc) if transfer else nullcontext():
+                read_progress(proc.stdout, progress)
+                # Meet uitsluitend dit FFmpeg-proces, ook als tegelijk FTP of ffprobe draait.
+                try:
+                    _, status, usage = os.wait4(proc.pid, 0)
+                    proc.returncode = os.waitstatus_to_exitcode(status)
+                    progress.cpu = usage.ru_utime + usage.ru_stime
+                    progress.wall = time.monotonic() - start
+                except ChildProcessError:
+                    raise subprocess.TimeoutExpired(args, timeout) from None
+                if proc.returncode:
+                    raise subprocess.CalledProcessError(proc.returncode, "ffmpeg")
         finally:
             timer.cancel()
             if proc.poll() is None:

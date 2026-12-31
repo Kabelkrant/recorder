@@ -41,19 +41,22 @@ function show(item) {
   current = item;
   playback = {position:0, playing:true};
   $("name").textContent = item.title;
-  $("ts").href = `/media/${item.id}/original`;
   $("player").showModal();
   updatePlayer();
 }
 
 function updatePlayer() {
   if (!playback || !$("player").open) return;
-  const item = state.items.find(i=>i.id===current.id);
+  const incoming = incomingVideo();
+  const item = incoming?.id===current.id ? incoming : state.items.find(i=>i.id===current.id);
   if (!item) {
     $("player").close();
     return;
   }
   current = item;
+  $("ts").hidden = !!item.incoming;
+  if (item.incoming) $("ts").removeAttribute("href");
+  else $("ts").href = `/media/${item.id}/original`;
   const ready = item.proxy==="klaar";
   const job = item.proxy==="bezig" && state.conversion?.id===item.id ? state.conversion : null;
   // De conversie kan precies tussen de catalogus- en voortgangsmetingen eindigen.
@@ -82,7 +85,7 @@ function updatePlayer() {
   } else if (job) {
     const label = catchingUp ? "Wachten op de vorige positie…" : source ? "Proxy maken" : "Wachten op de eerste fragmenten…";
     const parts = [label,job.route];
-    if (job.percent!=null) parts.push(`${job.percent}%`);
+    if (job.percent!=null) parts.push(`${job.percent}%${job.byBytes ? " ingelezen" : ""}`);
     if (job.speed) parts.push(job.speed.toLocaleString("nl-NL")+"×");
     $("detail").textContent = parts.join(" · ");
   } else {
@@ -232,8 +235,9 @@ function drawTransport() {
   $("length").textContent = total ? clock(Math.round(end)) : "–:–";
   const limit = `Beschikbaar tot ${clock(Math.floor(available))}`;
   seek.setAttribute("aria-valuetext",`${$("position").textContent} · ${limit}`);
+  const wait = current.incoming ? "Wachten op download of conversie…" : "Wachten op conversie…";
   $("available").textContent = playback.complete ? "" :
-    waiting && playback.playing && time>=available-0.5 ? "Wachten op conversie…" : limit;
+    waiting && playback.playing && time>=available-0.5 ? wait : limit;
   const button = $("togglePlay");
   button.title = video.paused ? "Afspelen" : "Pauzeren";
   button.setAttribute("aria-label",button.title);

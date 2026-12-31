@@ -90,7 +90,7 @@ function showInformation(item) {
   async function load(kind, panel) {
     if (controller.signal.aborted) return;
     const latest = state.items.find(i=>i.id===item.id) || item;
-    if (["remote","download"].includes(latest.proxy)) {
+    if (latest.incoming || ["remote","download"].includes(latest.proxy)) {
       panel.textContent = "De opname staat nog niet volledig in de bibliotheek. De gegevens zijn beschikbaar na de download.";
       return;
     }

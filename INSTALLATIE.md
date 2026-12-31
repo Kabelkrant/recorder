@@ -262,15 +262,16 @@ Recorder en controleer de rechten na het opslaan nogmaals.
    gecontroleerd. De eerste meting gebeurt automatisch zodra adres en pincode
    bekend zijn. Na twee gelijke metingen kopieert Recorder de nieuwste stabiele
    opnames eerst. Elke opname verschijnt al bij de eerste meting.
-4. Terwijl de volgende opname wordt gedownload, kan Recorder al een miniatuur
-   maken en daarna de 360p-video converteren. De videowachtrij verwerkt één
+4. Tijdens de download kan Recorder al een miniatuur maken en de 360p-video
+   van dezelfde opname converteren. De videowachtrij verwerkt één
    opname tegelijk. Lukt het niet om een beeld uit de `.ts` te halen, dan
    probeert Recorder het opnieuw met de voltooide MP4. Het mintgroene afspeelsymbool
    geeft aan dat je al tijdens de conversie kunt kijken. Klik op de miniatuur of op de regel
    ernaast om een opname te openen. Met **↑** en **↓** ga je door de lijst,
    met **Enter** open je de geselecteerde opname. Het slotje rechts bedien
    je apart. **Download proxy** levert na de conversie een gewone 360p-MP4.
-   **Download origineel** levert de ongewijzigde `.ts` voor bijvoorbeeld VLC. De eerste
+   **Download origineel** levert na de broncontrole de ongewijzigde `.ts`
+   voor bijvoorbeeld VLC. De eerste
    audiostream wordt indien aanwezig gekopieerd of omgezet naar AAC. Extra geluidssporen
    en ondertiteling blijven alleen in het origineel. Bij een conversiefout
    kun je opnieuw proberen via de opname.
@@ -299,9 +300,12 @@ download verdwijnt uit de lijst; eerder opgeslagen bestanden blijven behouden.
 
 **Proxy maken** (mintgroen) toont de gebruikte videomethode, de verstreken
 tijd en de snelheid zodra FFmpeg die doorgeeft. `2×` betekent twee seconden video
-per seconde verwerkingstijd. Het percentage is een schatting op basis van
-de speelduur van de bron. Als die ontbreekt zie je de verwerkte speeltijd
-en kan Recorder geen resterende tijd schatten.
+per seconde verwerkingstijd. Bij gelijktijdige verwerking staan beide balken
+onder dezelfde opname. Zolang de totale speelduur onbekend is, toont Recorder
+bij een vroege conversie welk percentage van de `.ts` FFmpeg heeft ingelezen.
+Ingelezen beelden zijn pas afspeelbaar zodra het fragment is afgerond.
+Bij een conversie vanuit een volledig bestand gebruikt Recorder de speelduur
+voor het percentage en de resterende tijd, als die bekend is.
 Bij een nieuwe poging begint het percentage opnieuw en blijft de verstreken
 tijd doorlopen. In het logboek staan de pogingen, de succesvolle methode,
 de tijd vanaf de start van de miniatuur tot de controle van de MP4 en de
@@ -312,8 +316,27 @@ schrijft het geen voortgang naar schijf.
 
 ### Afspelen tijdens de conversie
 
-Recorder begint na de volledige download met converteren. Je kunt kijken
-zodra er twee complete fragmenten van ongeveer twee seconden klaar zijn.
+Na de stabiliteitscontrole begint de download. Vanaf 2 MiB ontvangen video
+probeert Recorder de conversie te starten zodra de encoder vrij is. Hiervoor
+gebruikt Recorder het groeiende tijdelijke bestand op het opnamevolume.
+FFmpeg wacht op nieuwe gegevens als het de download inhaalt. Een tragere
+encoder laat de FTP-overdracht doorgaan. De ingestelde videoversnelling,
+snelheidslimiet en audiokeuze blijven gelden.
+
+Een `.ts` kan midden in een groep van onderling afhankelijke beelden
+beginnen. Ontbreken de gegevens om het beeld te herkennen, dan probeert
+Recorder de analyse opnieuw met de eerste 4 en zo nodig 8 MiB. Aan het
+begin kan het beeld kort stilstaan of ontbreken tot het eerste bruikbare
+beeld. Recorder wijzigt het origineel niet.
+
+Bij een korte of snelle overdracht kan de download al klaar zijn voordat de
+encoder begint. Kan Recorder de eerste beelden niet analyseren of mislukt
+de vroege conversie, dan probeert de videowachtrij het opnieuw met de
+volledige opname. Bij weinig vrije ruimte krijgt de download voorrang:
+Recorder controleert tijdens de vroege conversie of er nog ruimte is voor
+de resterende overdracht plus 256 MiB. Houd daarnaast ruimte vrij voor de proxy.
+
+Je kunt kijken zodra er twee complete fragmenten van ongeveer twee seconden klaar zijn.
 Open je de opname eerder, dan wacht de speler daarop. Sommige browsers
 vragen je nog een keer op **Afspelen** te drukken.
 
@@ -487,7 +510,10 @@ nooit tot verwijdering. Zodra de Humax weer opnames bevat, geldt het
 [gewone bewaarbeleid](#automatisch-opruimen). Vergrendel opnames die je
 wilt bewaren voordat de Humax weer opneemt.
 
-Recorder bewaart voltooide downloads en laat de videowachtrij doorlopen.
+Bij stoppen of onderbreken blijft Recorder volledig gedownloade opnames
+verwerken. De voorlopige proxy van de afgebroken download verdwijnt en de
+bijbehorende stream stopt. Dat gebeurt ook als de controle van de bron
+of de bijbestanden mislukt.
 Het bestand dat nog werd overgedragen begint bij een volgende synchronisatie
 opnieuw, als het nog op de Humax staat. Een lokale schrijf- of opruimactie
 die al begonnen is mag eerst afronden. Het ingestelde interval blijft bewaard.
@@ -644,8 +670,9 @@ nodig de bijbehorende back-up. Controleer na afloop de diagnose en de sloten.
 In een aparte Python-omgeving met `requirements.txt`, FFmpeg en ffprobe:
 `python -m unittest -b`. Optioneel: `python browser_test.py` en
 `python browser_preview_test.py` met Playwright en Chromium met H.264/AAC.
-De tweede test speelt een synthetische opname af tijdens de conversie,
-controleert dat twee kijkers dezelfde HLS-bron behouden en opent de
-voltooide opname opnieuw. Beide browsertests
+De tweede test speelt een synthetische opname af tijdens een gesimuleerde
+FTP-download via loopback, controleert beide voortgangsbalken en het
+hervatten van de speler. Ook test hij twee kijkers bij afronding van de
+conversie en het opnieuw openen van de opname. Beide browsertests
 onderscheppen alle aanvragen met de Flask-testclient.
 Zie `FTP-onderzoek.md` voor de beperkingen van de tuner.

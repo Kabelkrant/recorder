@@ -15,7 +15,7 @@ import preferences
 LINE = b"-rw-r--r-- 1 root root 4 Jan 01 10:00 Test.ts\r\n"
 
 
-def peer(listener):
+def peer(listener, send_video=None):
     """Simuleer alleen LIST en RETR. Verbind uitsluitend met ons eigen testadres."""
     destination = listener.getsockname()[0]
     ports = []
@@ -50,7 +50,10 @@ def peer(listener):
                     data.settimeout(5)
                     data.bind((destination, 0))
                     data.connect((destination, ports[-1]))
-                    data.sendall(LINE if cmd == "LIST" else b"test")
+                    if cmd == "RETR Test.ts" and send_video:
+                        send_video(data)
+                    else:
+                        data.sendall(LINE if cmd == "LIST" else b"test")
                 connection.sendall(b"226 Complete\r\n")
                 continue
             elif cmd not in ("TYPE I", "TYPE A", "CWD My Video", "CWD /media/My Video"):

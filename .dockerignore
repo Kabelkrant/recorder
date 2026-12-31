@@ -11,6 +11,7 @@
 !transcode.py
 !preview.py
 !exports.py
+!incoming.py
 !server.py
 !start.py
 !preferences.py

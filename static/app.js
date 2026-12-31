@@ -83,6 +83,7 @@ function updateMeter(kind, job) {
   } else {
     percent=job.percent;
     stats.push(job.route,`${clock(job.elapsed)} verstreken`);
+    if (job.byBytes) stats.push("op basis van ingelezen bytes");
     if (job.speed) stats.push(job.speed.toLocaleString("nl-NL")+"×");
     if (job.duration && job.speed) remaining=(job.duration-job.seconds)/job.speed;
     if (!job.duration && job.seconds) stats.push(`${clock(job.seconds)} verwerkt`);
@@ -108,11 +109,18 @@ function updateMeters() {
   }
 }
 
+function incomingVideo() {
+  const {download,conversion} = state;
+  if (!download || !conversion?.incoming || conversion.id!==download.id) return null;
+  const {id,title,recorded,size} = download;
+  return {id,title,recorded,size,proxy:"bezig",incoming:true,managed:true,poster:conversion.poster};
+}
+
 function summary() {
   const queued=state.items.filter(i=>i.proxy==="wachtrij").length;
   const jobs=[];
   if (state.download) jobs.push("1 download");
-  if (state.items.some(i=>i.proxy==="bezig")) jobs.push("1 conversie");
+  if (state.conversion || state.items.some(i=>i.proxy==="bezig")) jobs.push("1 conversie");
   if (queued) jobs.push(`${queued} in wachtrij`);
   $("jobs").hidden=!jobs.length;
   $("jobs").textContent=jobs.join(" · ");
@@ -216,7 +224,7 @@ function recordingRow(item) {
   open.append(thumb, info);
   const actions = node("div", undefined, "recording-actions");
   actions.append(infoButton(item));
-  if (!pending) actions.append(lockButton(item));
+  if (!pending && !item.incoming) actions.append(lockButton(item));
   el.append(open,actions);
   if (item.id===state.download?.id) el.append(meter(item,"download","Downloaden"));
   if (item.proxy==="bezig") el.append(meter(item,"conversion","Proxy maken"));
@@ -255,7 +263,8 @@ function rowAction(row, active) {
 
 function render() {
   if (!state) return;
-  const filters = {all:()=>true, locked:i=>i.locked, missing:i=>i.missing || i.emptyList, ready:i=>i.proxy==="klaar",
+  const filters = {all:()=>true, locked:i=>i.locked, missing:i=>i.missing || i.emptyList,
+    ready:i=>i.proxy==="klaar" || (i.id===state.conversion?.id && state.conversion.preview),
     active:i=>i.proxy==="bezig" || i.remote || i.id===state.download?.id,
     error:i=>i.proxy==="fout", pending:i=>["bezig","wachtrij"].includes(i.proxy)};
   const sorts = {new:(a,b)=>listStart(b).localeCompare(listStart(a)),old:(a,b)=>listStart(a).localeCompare(listStart(b)),
@@ -270,6 +279,12 @@ function render() {
       {...remote,proxy:"remote",managed:true});
   }
   if (job && !byId.has(job.id)) byId.set(job.id,{...job,proxy:"download",managed:true});
+  const incoming=incomingVideo();
+  if (incoming) byId.set(incoming.id,incoming);
+  else if (state.conversion?.poster) {
+    const item=byId.get(state.conversion.id);
+    if (item) byId.set(item.id,{...item,poster:true});
+  }
   const library=Array.from(byId.values());
   const items = library.filter(filters[$("filter").value])
     .filter(i=>i.title.toLowerCase().includes($("search").value.toLowerCase().trim())).sort(sorts[$("sort").value]);
@@ -441,7 +456,8 @@ async function refresh() {
     $("disk").title="Gemeten bij de laatste download, bibliotheekscan of videoconversie";
     $("report").textContent=state.activity==="Diagnose" ? "Diagnose loopt…" : state.report ? JSON.stringify(state.report,null,2) : "";
     $("copy").hidden=state.activity==="Diagnose" || !state.report;
-    const fingerprint=JSON.stringify([state.items,state.configured,state.download?.id,state.tuner.pending,state.tuner.empty]);
+    const fingerprint=JSON.stringify([state.items,state.configured,state.download?.id,state.tuner.pending,state.tuner.empty,
+      state.conversion?.id,state.conversion?.incoming,state.conversion?.poster,state.conversion?.preview]);
     if (previous!==fingerprint) { render(); previous=fingerprint; }
     else updateMeters();
     if (tab==="logs") { events=await (await fetch("/api/events")).json(); logs(); }
@@ -455,9 +471,9 @@ $("setup").onclick=()=>openTab("settings");
 $("sync").onclick=async()=>{
   const action=$("sync").dataset.action;
   if (action==="pause" && state.can_stop &&
-      !confirm("Synchronisatie onderbreken? Een lopende download wordt afgebroken en begint na hervatten opnieuw. Videoconversies gaan door.")) return;
+      !confirm("Synchronisatie onderbreken? De lopende download en de bijbehorende conversie beginnen na hervatten opnieuw. Conversies van volledig gedownloade opnames gaan door.")) return;
   if (action==="stop" &&
-      !confirm("Synchronisatie stoppen? De lopende download gaat verloren en begint de volgende keer opnieuw. Voltooide opnames blijven bewaard en videoconversies gaan door.")) return;
+      !confirm("Synchronisatie stoppen? De lopende download en de bijbehorende conversie beginnen de volgende keer opnieuw. Voltooide opnames blijven bewaard en hun conversies gaan door.")) return;
   $("sync").disabled=true;
   if (!await post(action)) await refresh();
 };
@@ -575,7 +591,9 @@ async function poll() {
       if (!res.ok) throw new Error();
       const jobs=await res.json();
       if (before!==state) return;
-      if (state.download?.id!==jobs.download?.id || state.conversion?.id!==jobs.conversion?.id) {
+      if (state.download?.id!==jobs.download?.id || state.conversion?.id!==jobs.conversion?.id ||
+          state.conversion?.incoming!==jobs.conversion?.incoming || state.conversion?.poster!==jobs.conversion?.poster ||
+          state.conversion?.preview!==jobs.conversion?.preview) {
         await refresh();
       } else {
         Object.assign(state,jobs);

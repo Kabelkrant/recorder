@@ -9,6 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 import browser_test as web
 import library as lib
 import media
+import test_incoming
 
 
 def wait(page, condition):
@@ -69,6 +70,42 @@ def check(browser, test):
     return page, paused, errors
 
 
+def check_download(browser, test):
+    page = browser.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.route("**/*", web.simulate)
+    with test_incoming.staged(test_incoming.example()) as (number,resume,sync,conversion):
+        page.goto(test.address)
+        row = page.locator(f'.recording[data-id="{number}"]')
+        expect(row.locator(".meter.download")).to_be_visible()
+        expect(row.locator(".meter.conversion")).to_be_visible()
+        expect(row.locator("img")).to_have_js_property("naturalWidth",640)
+        expect(row.locator(".play")).to_be_visible()
+        page.select_option("#filter","ready")
+        expect(row).to_be_visible()
+        page.set_viewport_size({"width":360,"height":800})
+        assert row.evaluate("el=>el.scrollWidth<=el.clientWidth")
+        row.locator(".open-recording").click()
+        wait(page, "video.currentTime>0.3 && current.incoming")
+        expect(page.locator("#ts")).to_be_hidden()
+        expect(page.locator("#mp4")).to_be_hidden()
+        page.evaluate("window.initialSource = video.currentSrc; window.initialPlayer = playback.hls")
+        page.locator("#seek").press("End")
+        wait(page, "playback.waiting && video.currentTime>playback.available-0.5")
+        before = page.evaluate("video.currentTime")
+        assert not sync.done() and not conversion.done()
+        resume.set()
+        sync.result(timeout=10)
+        assert conversion.result(timeout=20)
+        wait(page, f"playback.complete && playback.finalLength>19 && video.currentTime>{before}+0.3")
+        assert page.evaluate("video.currentSrc===initialSource && playback.hls===initialPlayer")
+        expect(page.locator("#ts")).to_be_visible()
+        expect(page.locator("#mp4")).to_be_visible()
+        assert not errors, errors
+    page.close()
+
+
 if __name__ == "__main__":
     test = web.test = web.ContainerTests()
     test.setUp()
@@ -121,6 +158,9 @@ if __name__ == "__main__":
                 wait(page, "video.ended")
                 expect(page.locator("#available")).to_be_empty()
                 assert not errors, errors
+                page.close()
+                paused.close()
+                check_download(browser, test)
             finally:
                 release.set()
                 browser.close()

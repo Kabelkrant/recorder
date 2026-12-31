@@ -26,6 +26,12 @@ def progress(status):
     print(lib.DOWNLOADING + json.dumps(status), flush=True)
 
 
+def video(temp, count):
+    info = temp.lstat()
+    message = [str(temp.relative_to(lib.DATA)), count, info.st_dev, info.st_ino]
+    print(lib.INCOMING + json.dumps(message), flush=True)
+
+
 def run():
     signal.signal(signal.SIGTERM, cancel)
     request = json.load(sys.stdin)
@@ -37,7 +43,7 @@ def run():
     opts = lib.options()
     with humax.sync_lock(lib.DATA):
         return humax.sync(lib.endpoint(opts), lib.DATA, files, files, datetime.now(), None, opts["layout"],
-                          on_complete=notify, on_progress=progress, descriptions=descriptions,
+                          on_complete=notify, on_progress=progress, on_video=video, descriptions=descriptions,
                           next_check=request["next"])
 
 

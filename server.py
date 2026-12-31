@@ -21,6 +21,7 @@ from waitress import serve
 
 import exports
 import humax
+import incoming
 import sidecar as sc
 import library as lib
 import media
@@ -41,6 +42,7 @@ activity = None
 sync_guard = threading.Lock()
 sync_process = None
 download = None
+transfer = None
 watch = monitor.Monitor()
 SYNC_TASKS = ("Handmatige controle", "Automatische controle")
 STOPPING = "Synchronisatie stoppen"
@@ -143,6 +145,10 @@ def sync_paused(opts=None):
 
 @app.get("/api")
 def overview():
+    # Na de laatste downloadmelding moet de opname ook in de catalogus staan.
+    # Lees de catalogus daarom pas na de twee voortgangsmetingen.
+    downloading = download_status()
+    converting = media.progress()
     items = lib.overview()
     stored = lib.local_options()
     opts = lib.options(stored)
@@ -159,8 +165,8 @@ def overview():
                    options=opts, sources=sources, locked=pref.LOCKS, pin_set=pin_set,
                    restart=running != pref.listener(opts),
                    report=lib.get("diagnose"), qsv=media.qsv_available(),
-                   video_test=lib.get("video_test"), benchmark=lib.get("benchmark"), conversion=media.progress(),
-                   download=download_status(), free=lib.free_bytes)
+                   video_test=lib.get("video_test"), benchmark=lib.get("benchmark"), conversion=converting,
+                   download=downloading, free=lib.free_bytes)
 
 
 @app.get("/api/events")
@@ -368,6 +374,10 @@ def download_mp4(path, stamp):
 @app.get("/media/<number>/<kind>")
 def stream(number, kind):
     try:
+        if kind == "poster":
+            image = media.incoming_poster(number)
+            if image:
+                return send_file(BytesIO(image), mimetype="image/jpeg", etag=False)
         original, row = lib.current(number)
         if kind == "original":
             path, mime = original, "video/mp2t"
@@ -401,13 +411,33 @@ def read_progress(line):
     return job, time.monotonic()
 
 
+def end_transfer(number=None):
+    global transfer
+    active, transfer = transfer, None
+    if active:
+        active.finish(number)
+
+
 def worker_line(line):
-    global download
+    global download, transfer
     if line.startswith(lib.DOWNLOADING):
         try:
             download = read_progress(line)
         except (ValueError, TypeError, RecursionError):
             download = None
+        if transfer:
+            if download and download[0]["id"] == transfer.number:
+                transfer.advance(download[0]["received"])
+            else:
+                end_transfer()
+        return
+    if line.startswith(lib.INCOMING):
+        if download and not transfer and activity != STOPPING:
+            try:
+                transfer = incoming.Transfer(download[0], json.loads(line[len(lib.INCOMING):]))
+            except (OSError, ValueError, TypeError, RecursionError):
+                return  # De gewone videowachtrij verwerkt de volledige opname.
+            video_wakeup.set()
         return
     if not line.startswith(lib.DOWNLOADED):
         # Routinemeldingen van de FTP-worker horen niet in het permanente logboek.
@@ -417,11 +447,13 @@ def worker_line(line):
         if not isinstance(message, list) or len(message) != 2 or not all(isinstance(s, str) for s in message):
             raise ValueError("Ongeldige melding")
         lib.downloaded(*message)
+        end_transfer(message[1])
         watch.published(message[1])
     except (OSError, ValueError, RuntimeError):
         lib.log("Opname bij de eindscan opnieuw controleren.", "Systeem")
         return
     finally:
+        end_transfer()
         download = None
     video_wakeup.set()
     lib.log(f"Opname gedownload: {message[0]}")
@@ -446,15 +478,18 @@ def check_tuner():
                                 stderr=subprocess.STDOUT, text=True)
         sync_process = proc
     attempted = False
-    with proc:
-        try:
-            proc.stdin.write(payload)
-            proc.stdin.close()
-        except BrokenPipeError:
-            pass
-        for line in proc.stdout:
-            worker_line(line)
-            attempted |= download is not None
+    try:
+        with proc:
+            try:
+                proc.stdin.write(payload)
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
+            for line in proc.stdout:
+                worker_line(line)
+                attempted |= download is not None
+    finally:
+        end_transfer()
     with sync_guard:
         sync_process = None
         download = None
@@ -582,13 +617,20 @@ def schedule(now):
         launch(SYNC_TASKS[1])
 
 
+def video_step():
+    active = transfer
+    if active and media.process_incoming(active):
+        return True
+    return media.process_next()
+
+
 def loop(video=False):
     while True:
         try:
             if video:
                 video_wakeup.clear()
                 with video_guard:
-                    if media.process_next():
+                    if video_step():
                         continue
             else:
                 schedule(time.monotonic())

@@ -28,6 +28,8 @@ CONFIG = Path.home() / ".config" / "humax-sync" / "ftp.json"
 DAYS = "Maandag Dinsdag Woensdag Donderdag Vrijdag Zaterdag Zondag".split()
 EXTENSIONS = sc.ORIGINALS
 DATA_PORTS = range(51000, 51004)
+DOWNLOAD_RESERVE = 256 * 1024**2
+VIDEO_BLOCK = 2 * 1024**2
 _ports = cycle(DATA_PORTS)
 
 
@@ -229,22 +231,25 @@ class DownloadProgress:
         self.details = {k: description[k] for k in ("id", "title", "recorded")}
         self.details.update(size=size, total=total)
         self.send = send
-        self.received = 0
+        self.received = self.reported = 0
         self.started = self.last = time.monotonic()
         send({**self.details, "received": 0, "ms": 0})
 
-    def add(self, count):
+    def add(self, count, stream=None):
         self.received += count
         now = time.monotonic()
-        if now - self.last >= 1 or self.received == self.details["total"]:
+        if now - self.last >= 1 or self.received-self.reported >= VIDEO_BLOCK or self.received == self.details["total"]:
+            if stream:
+                stream.flush()
             self.last = now
+            self.reported = self.received
             self.send({**self.details, "received": self.received, "ms": int((now-self.started)*1000)})
 
 
-def download(ftp, path, expected, target, commit=None, progress=None):
+def download(ftp, path, expected, target, commit=None, progress=None, on_video=None):
     size = expected[path][0]
     target.parent.mkdir(parents=True, exist_ok=True)
-    if shutil.disk_usage(target.parent).free < size + 256 * 1024**2:
+    if shutil.disk_usage(target.parent).free < size + DOWNLOAD_RESERVE:
         raise OSError("Onvoldoende vrije ruimte")
     start = time.monotonic()
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".recorder-", suffix=".humax-part",
@@ -252,11 +257,17 @@ def download(ftp, path, expected, target, commit=None, progress=None):
         temp = Path(stream.name)
         try:
             def receive(data):
+                nonlocal on_video
                 if stream.tell() + len(data) > size:
                     raise Changed()
                 stream.write(data)
+                if on_video and VIDEO_BLOCK <= stream.tell() < size:
+                    # Meld alleen al geschreven bytes. Een flush doet geen fsync.
+                    stream.flush()
+                    on_video(temp, stream.tell())
+                    on_video = None
                 if progress:
-                    progress.add(len(data))
+                    progress.add(len(data), stream)
 
             response = ftp.retrbinary("RETR " + path.name, receive, 262144)
             if not response.startswith("226") or stream.tell() != size:
@@ -320,7 +331,7 @@ def publish(dest, movie, video, path, expected, temp, stamp, identity, date, des
 
 
 def sync(config, dest, first, second, now, end, layout="YYYY-MM-DD", *, on_complete=None, on_progress=None,
-         descriptions=None, next_check=None):
+         descriptions=None, next_check=None, on_video=None):
     known = sc.managed(dest)
     videos = [p for p in second if p.suffix.lower() == ".ts"]
     speed = None
@@ -390,7 +401,8 @@ def sync(config, dest, first, second, now, end, layout="YYYY-MM-DD", *, on_compl
                                            description)
 
                     print("Kopieer:", target, flush=True)
-                    rate = download(ftp, path, expected, target, commit, progress)
+                    rate = download(ftp, path, expected, target, commit, progress,
+                                    on_video if path == video else None)
                     if path == video:
                         speed = rate
                         print("Snelheid: %.2f MB/s" % (rate / 1e6))
