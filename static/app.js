@@ -180,14 +180,20 @@ function recordingRow(item) {
   const start = listStart(item);
   const when = node("time");
   // Beide tijden zijn al lokaal voor de recorder, ook in een andere browsertijdzone.
-  when.append(node("span",start.slice(11,16)),node("span",start.slice(0,10).split("-").reverse().join("-")));
+  const date = `${start.slice(8,10)}/${start.slice(5,7)}`;
+  when.append(node("span",start.slice(11,16)),node("span",date));
   when.dateTime = start;
-  when.title = item.scheduledLocal ? "Geplande start" : "Opnametijd";
+  when.title = `${item.scheduledLocal ? "Geplande start" : "Opnametijd"}: ${date}/${start.slice(0,4)} ${start.slice(11,16)}`;
   meta.append(when);
-  if (ready) {
-    const duration = item.duration<60 ? Math.max(1,Math.round(item.duration))+" sec" : Math.ceil(item.duration/60)+" min";
+  if (item.duration) {
+    const duration = item.duration<60 ? Math.max(1,Math.round(item.duration))+"sec." : Math.ceil(item.duration/60)+"min.";
     meta.append(node("span", duration, "duration"));
-  } else if (!pending && item.proxy!=="bezig") {
+  } else if (item.channel) {
+    // Houd de zenderkolom ook bij een onbekende speelduur op zijn plaats.
+    meta.append(node("span", undefined, "duration"));
+  }
+  if (item.channel) meta.append(node("span",item.channel,"channel"));
+  if (!ready && !pending && item.proxy!=="bezig") {
     const status = {wachtrij:"In wachtrij",fout:"Conversie mislukt"};
     meta.append(node("span", status[item.proxy], item.proxy==="fout" ? "warning" : ""));
   }

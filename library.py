@@ -154,7 +154,15 @@ def overview():
     items = []
     for r in _items.copy().values():
         item = {**{k: r[k] for k in keys}, "managed": bool(r["source"]), "pipeline": r.get("pipeline")}
-        scheduled = program_fields(r).get("scheduled")
+        fields = program_fields(r)
+        channel = fields.get("channel")
+        if isinstance(channel, str) and channel.strip():
+            item["channel"] = channel.strip()
+        # Ook vóór de conversie kan de Humax de opnameduur al kennen.
+        duration = fields.get("duration")
+        if not item["duration"] and type(duration) is int and 0 < duration <= 604800:
+            item["duration"] = duration
+        scheduled = fields.get("scheduled")
         if hmt.valid_time(scheduled):
             # Zelfde lokale ISO-formaat als de opnametijd uit de bestandsnaam.
             item["scheduledLocal"] = datetime.fromtimestamp(scheduled, zone).replace(tzinfo=None).isoformat()

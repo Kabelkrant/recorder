@@ -19,7 +19,7 @@ maakt automatisch een lichte MP4-versie voor de browser.
 - Iedere drie minuten controleren op nieuwe en groeiende opnames. Je kunt
   het interval wijzigen, de synchronisatie onderbreken of handmatig synchroniseren.
   Een uitgeschakelde Humax veroorzaakt geen logboekmeldingen.
-- Compacte opnamelijst met miniaturen, tijd, datum en speelduur.
+- Opnamelijst met miniaturen, tijd, datum, speelduur en zendernaam.
 - Opnames zoeken, sorteren, filteren, afspelen en vergrendelen.
 - Informatie per opname: Humax-programmagids, technische gegevens van het
   origineel en van de proxy.

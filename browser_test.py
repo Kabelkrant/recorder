@@ -70,9 +70,34 @@ if __name__ == "__main__":
             assert "10 B" not in rows.first.locator(".recording-meta").inner_text()
             assert "4 B" not in rows.last.locator(".recording-meta").inner_text()
             planned = rows.first.locator(".recording-meta > time")
-            expect(planned).to_have_attribute("title", "Geplande start")
-            expect(planned.locator("span")).to_have_text(["22:00", "29-12-2026"])
-            expect(rows.last.locator(".recording-meta > time span")).to_have_text(["12:00", "29-12-2026"])
+            expect(planned).to_have_attribute("title", "Geplande start: 29/12/2026 22:00")
+            expect(planned.locator("span")).to_have_text(["22:00", "29/12"])
+            expect(rows.last.locator(".recording-meta > time span")).to_have_text(["12:00", "29/12"])
+            expect(rows.first.locator(".channel")).to_have_text("Test HD")
+            expect(rows.last.locator(".channel")).to_have_count(0)
+            # De zender begint bij korte en lange opnames in dezelfde kolom.
+            items = lib.overview()
+            items.append(dict(items[0], id="d"*32, title="Zonder duur", scheduledLocal="2026-09-01T10:00:00",
+                              duration=None, proxy="wachtrij", channel="NPO 3"))
+            items.append(dict(items[0], id="c"*32, title="Test", scheduledLocal="2026-08-05T18:57:00",
+                              duration=120, channel="Voorbeeld Televisienetwerk"))
+            with patch.object(lib, "overview", return_value=items):
+                page.evaluate("refresh()")
+                expect(rows.last.locator(".recording-meta > time span")).to_have_text(["18:57","05/08"])
+                expect(rows.last.locator(".duration")).to_have_text("2min.")
+                for width in (1280,801,768,600,421,375,320):
+                    page.set_viewport_size({"width":width,"height":810})
+                    channel = rows.last.locator(".channel").bounding_box()
+                    assert rows.locator(".channel").evaluate_all("els=>new Set(els.map(el=>el.offsetLeft)).size===1")
+                    assert channel["x"] + channel["width"] <= rows.last.locator(".info").bounding_box()["x"]
+                    duration = rows.last.locator(".duration").bounding_box()
+                    if width > 600:
+                        assert channel["y"] == duration["y"] and channel["x"] > duration["x"] + duration["width"]
+                    else:
+                        assert channel["y"] >= duration["y"] + duration["height"]
+                    assert rows.last.evaluate("el=>el.scrollWidth<=el.clientWidth")
+                page.set_viewport_size({"width":1280,"height":810})
+            page.evaluate("refresh()")
             # Een andere opname valt tussen de gids- en de bestandsdatum.
             server.watch.pending["b"*32] = {"id":"b"*32,"title":"Later","recorded":"2026-12-29T23:00:00",
                                             "size":1000,"remote":"growing"}
@@ -83,7 +108,7 @@ if __name__ == "__main__":
             server.watch.pending.clear()
             page.evaluate("refresh()")
             page.select_option("#sort", "new")
-            assert "120 min" in rows.first.inner_text()
+            expect(rows.first.locator(".duration")).to_have_text("120min.")
             assert "In wachtrij" in rows.last.inner_text()
             assert "360p" not in page.inner_text("#recordings")
             expect(rows.locator(".info")).to_have_count(2)
@@ -96,7 +121,7 @@ if __name__ == "__main__":
             expect(panel).to_contain_text("Café <test>")
             assert not panel.locator("test").count()
             expect(panel).to_contain_text("Een scène met één acteur.")
-            expect(panel).to_contain_text("Test HD")
+            expect(panel).to_contain_text("5 · Test HD")
             for width in (1280,375,320):
                 page.set_viewport_size({"width":width,"height":810})
                 for text in ("1920 × 1080","640 × 360","Café <test>"):
@@ -176,7 +201,9 @@ if __name__ == "__main__":
                 thumb = rows.first.locator(".thumbnail").bounding_box()
                 title = rows.first.locator(".recording-title").bounding_box()
                 assert first["y"] + first["height"] <= second["y"] + 1
-                assert thumb["width"] <= 112 and thumb["x"] + thumb["width"] < title["x"]
+                assert thumb["width"] <= 144 and thumb["x"] + thumb["width"] < title["x"]
+                if width == 1280:
+                    assert thumb["width"] == 144 and title["x"] - thumb["x"] - thumb["width"] >= 40
                 assert page.evaluate("document.body.scrollWidth") <= width
                 assert page.locator(".meter").evaluate_all(
                     "ms=>ms.every(m=>m.scrollWidth<=m.clientWidth && m.querySelector('progress').offsetWidth>60)")

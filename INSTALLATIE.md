@@ -360,6 +360,11 @@ eerdere pogingen en het maken van de miniatuur.
 
 ### Opname-informatie
 
+Onder de titel staan de starttijd, datum (dag/maand), speelduur en, indien
+bekend, de zendernaam. Beweeg de muis over de tijd of
+datum om ook het jaar te zien. Tot de conversie klaar is, gebruikt Recorder
+de opnameduur uit de `.hmt` als die beschikbaar is.
+
 Klik rechts bij een opname op **ⓘ**. Gebruik de tabbladen of de pijltjes
 **←** en **→**. Sluit het venster met **Esc** of het kruisje.
 

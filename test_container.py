@@ -94,11 +94,18 @@ class ContainerTests(unittest.TestCase):
             lib.index()
             with patch.object(sc, "stamp", side_effect=AssertionError):
                 self.assertEqual(self.get(endpoint).json["fields"], meta["program"]["fields"])
+                item, = self.get().json["items"]
+                self.assertEqual((item["channel"], item["duration"]), ("Test HD", 2271))
+                self.assertNotIn("channelNumber", item)
             read.assert_not_called()
             write.assert_not_called()
         path.write_bytes(b"invalid")
         lib.index()
         self.assertEqual(self.get(endpoint).json["fields"], {})
+        item, = self.get().json["items"]
+        self.assertNotIn("channel", item)
+        self.assertNotIn("channelNumber", item)
+        self.assertIsNone(item["duration"])
         path.unlink()
         path.symlink_to(self.movie)
         lib.index()
