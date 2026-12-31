@@ -38,6 +38,7 @@ class Endpoint:
     port: int = 21
     pin: str | None = field(default=None, repr=False)
     active_ip: str = ""
+    connect_timeout: int = 5
 
 
 class UnexpectedDataPeer(OSError):
@@ -110,12 +111,14 @@ def connect(config):
         user, password = read_credentials(endpoint.config)
     else:
         user, password = "HumaxFTP", endpoint.pin
-    ftp = ActiveFTP(timeout=20)
+    ftp = ActiveFTP(timeout=endpoint.connect_timeout)
     ftp.active_ip = endpoint.active_ip
     ftp.encoding = "utf-8"
     ftp.set_pasv(False)
     try:
         ftp.connect(endpoint.host, endpoint.port)
+        ftp.timeout = 20
+        ftp.sock.settimeout(20)
         ftp.login(user, password)
         ftp.cwd("My Video")
         if ftp.pwd().rstrip("/") not in (ROOT, "/mnt/hd2/My Video"):
@@ -129,7 +132,8 @@ def connect(config):
 def listing(ftp):
     files, dirs = {}, []
     rows = []
-    ftp.retrlines("LIST", rows.append)
+    if not ftp.retrlines("LIST", rows.append).startswith(("226", "250")):
+        raise ValueError("Onvolledige FTP-lijst")
     for row in rows:
         fields = row.split(maxsplit=8)
         if len(fields) != 9:
@@ -137,11 +141,13 @@ def listing(ftp):
         mode, _, _, _, size, month, day, stamp, name = fields
         if name in (".", ".."):
             continue
-        if any(c in name for c in "/\\\r\n\0"):
+        if any(c in name for c in "/\\\r\n\0") or name in files or name in dirs:
             raise ValueError("Ongeldige FTP-naam")
         if mode.startswith("d"):
             dirs.append(name)
         elif mode.startswith("-") and Path(name).suffix.lower() in EXTENSIONS:
+            if not size.isascii() or not size.isdigit():
+                raise ValueError("Ongeldige FTP-grootte")
             files[name] = (int(size), month, day, stamp)
     return files, dirs
 
@@ -317,12 +323,15 @@ def publish(dest, movie, video, path, expected, temp, stamp, identity, date, des
         return meta["id"]
 
 
-def sync(config, dest, first, second, now, end, layout="YYYY-MM-DD", *, on_complete=None, on_progress=None):
+def sync(config, dest, first, second, now, end, layout="YYYY-MM-DD", *, on_complete=None, on_progress=None,
+         descriptions=None, next_check=None):
     known = sc.managed(dest)
     videos = [p for p in second if p.suffix.lower() == ".ts"]
     speed = None
     failures = copied = skipped = delayed = 0
     for video in sorted(videos, key=lambda p: recorded(p) or now, reverse=True):
+        if next_check is not None and time.monotonic() >= next_check:
+            break  # Eerst de inventaris verversen. Breek nooit een lopend bestand af.
         key = video.with_suffix("")
         expected = group(second, key)
         if (video.name.startswith(".") or len({p.suffix.lower() for p in expected}) != len(expected)
@@ -331,7 +340,7 @@ def sync(config, dest, first, second, now, end, layout="YYYY-MM-DD", *, on_compl
             failures += 1
             continue
         if group(first, key) != expected or not second[video][0]:
-            print("Gewijzigd of leeg, volgende nacht opnieuw:", video)
+            print("Gewijzigd of leeg, later opnieuw:", video)
             delayed += 1
             continue
         date = recorded(video) or (now - timedelta(days=1))
@@ -367,11 +376,11 @@ def sync(config, dest, first, second, now, end, layout="YYYY-MM-DD", *, on_compl
         if not pending:
             continue
         total = sum(expected[p][0] for p, _, _ in pending)
-        if speed and total / speed * 1.1 > end - time.time():
-            print("Te weinig tijd, volgende nacht opnieuw:", video)
+        if end is not None and speed and total / speed * 1.1 > end - time.time():
+            print("Te weinig tijd, later opnieuw:", video)
             delayed += 1
             continue
-        description = None if meta else sc.describe(movie, date)
+        description = None if meta else (descriptions or {}).get(str(video)) or sc.describe(movie, date)
         progress = None
         try:
             with connect(config) as ftp:
@@ -404,6 +413,8 @@ def sync(config, dest, first, second, now, end, layout="YYYY-MM-DD", *, on_compl
                 on_progress(None)
     print(f"Bestanden: {copied} gekopieerd, {skipped} al aanwezig. "
           f"Opnames: {delayed} uitgesteld, {failures} fouten.")
+    if delayed and not failures and end is None:
+        return 3  # Opnieuw meten na een wijziging tijdens de overdracht.
     return int(bool(failures))
 
 

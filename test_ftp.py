@@ -28,6 +28,12 @@ def peer(listener, expected, destination):
             if cmd == "QUIT":
                 connection.sendall(b"221 Bye\r\n")
                 break
+            if cmd == "USER HumaxFTP":
+                connection.sendall(b"230 OK\r\n")
+                continue
+            if cmd == "PWD":
+                connection.sendall(b'257 "/media/My Video"\r\n')
+                continue
             if cmd.startswith("PORT "):
                 *ip, high, low = cmd[5:].split(",")
                 port = int(high) * 256 + int(low)
@@ -46,7 +52,7 @@ def peer(listener, expected, destination):
                     data.sendall(LINE if cmd == "LIST" else b"test")
                 connection.sendall(b"226 Complete\r\n")
                 continue
-            elif cmd not in ("TYPE I", "TYPE A"):
+            elif cmd not in ("TYPE I", "TYPE A", "CWD My Video", "CWD /media/My Video"):
                 raise AssertionError("Onverwachte opdracht")
             connection.sendall(b"200 OK\r\n")
     return ports

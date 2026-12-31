@@ -1,5 +1,6 @@
 """Index in het geheugen. De lokale opname en haar JSON-bestand zijn leidend."""
 from datetime import datetime
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ _converting = None
 _settings = None
 _events = None
 _local_pin = False
+_poll_pin = None
 free_bytes = None
 
 
@@ -82,6 +84,8 @@ def log(message, kind="Sync"):
 def local_options():
     state = settings()
     stored = dict(state.get("options", {}))
+    if "windows" in stored and "automatic" not in stored:
+        stored["automatic"] = False
     stored.update({key: state[key] for key in pref.VIDEO if key in state})
     return {k: v for k, v in stored.items() if k in DEFAULTS}
 
@@ -95,12 +99,27 @@ def options(stored=None):
 def endpoint(opts=None):
     opts = opts or options()
     return humax.Endpoint(CONFIG / "ftp.json", opts["host"], opts["ftpPort"],
-                          pref.OVERRIDES.get("pin"), opts["activeIp"])
+                          pref.OVERRIDES.get("pin"), opts["activeIp"], opts["connectTimeout"])
 
 
 def refresh_pin():
-    global _local_pin
+    global _local_pin, _poll_pin
     _local_pin = (CONFIG / "ftp.json").is_file()
+    _poll_pin = None
+    if _local_pin and "pin" not in pref.OVERRIDES:
+        try:
+            _, _poll_pin = humax.read_credentials(CONFIG / "ftp.json")
+        except humax.PinFileError:
+            pass  # Diagnose geeft de precieze fout; controles blijven schijfvrij.
+
+
+def poll_endpoint(opts):
+    config = endpoint(opts)
+    if config.pin is not None:
+        return config
+    if _poll_pin is None:
+        raise humax.PinFileError("Controleer de opgeslagen FTP-pincode.")
+    return replace(config, pin=_poll_pin)
 
 
 def pin_set():
@@ -118,7 +137,13 @@ def has_poster(meta):
 
 def row(video, meta):
     return {**meta, "path": str(video.relative_to(DATA)), "size": meta["local"][".ts"][0],
+            "present": {ext for ext in meta["local"].keys() & sc.ORIGINALS
+                        if sc.owned(video, meta, ext)},
             "poster": has_poster(meta) and sc.owned(video, meta, ".jpg")}
+
+
+def managed_rows():
+    return [r for r in _items.copy().values() if r["source"]]
 
 
 def overview():
@@ -333,12 +358,24 @@ def observe(first, second, complete=False, now=None):
     confirmed = complete and first == second and any(p.suffix.lower() == ".ts" for p in first)
     opts = options()
     days = opts["days"]
-    with sc.locked(DATA):
+
+    def due(meta):
+        return (opts["cleanup"] and not meta["locked"] and meta["proxy"] != "bezig"
+                and meta["missing"] is not None and now - meta["missing"] >= days * 86400)
+
+    def changed(meta):
+        if Path(meta["source"]["path"]).with_suffix("") in seen:
+            return meta["missing"] is not None
+        return confirmed and (meta["checks"] < 2 or due(meta))
+
+    if not any(changed(meta) for meta in managed_rows()):
+        return
+    with humax.sync_lock(DATA), sc.locked(DATA):
         for source, video in sc.managed(DATA).items():
             if video is None:
                 continue
             meta = sc.read(video)
-            if not meta or not sc.owned(video, meta, ".ts"):
+            if not meta or not meta["source"] or not changed(meta) or not sc.owned(video, meta, ".ts"):
                 continue
             if Path(source).with_suffix("") in seen:
                 if meta["missing"] is not None:
@@ -349,10 +386,10 @@ def observe(first, second, complete=False, now=None):
                 continue
             if meta["missing"] is None:
                 meta.update(missing=now, checks=0)
-            meta["checks"] += 1
-            update(video, meta)
-            if (not opts["cleanup"] or meta["locked"] or meta["proxy"] == "bezig"
-                    or meta["checks"] < 2 or now - meta["missing"] < days * 86400):
+            if meta["checks"] < 2:
+                meta["checks"] += 1
+                update(video, meta)
+            if meta["checks"] < 2 or not due(meta):
                 continue
             targets = []
             for ext in meta["local"]:

@@ -13,14 +13,18 @@ class Fake:
     def __init__(self):
         self.payload = b"abc"
         self.files = {Path("Serie/Film.ts"): (3, "Dec", "30", "19:44")}
+        self.directory = None
         self.calls = 0
 
     def cwd(self, path):
-        pass
+        self.directory = Path() if path == h.ROOT else self.directory / path
 
     def retrlines(self, cmd, callback):
         for path, (size, m, d, t) in self.files.items():
+            if self.directory is not None and path.parent != self.directory:
+                continue
             callback(f"-rw-r--r-- 1 root root {size} {m} {d} {t} {path.name}")
+        return "226 OK"
 
     def retrbinary(self, cmd, callback, size):
         self.calls += 1
@@ -270,8 +274,22 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), b"abc")
 
     def test_unsafe(self):
-        self.ftp.files = {Path("x"): (1, "Dec", "30", "19:44")}
-        with patch.object(self.ftp, "retrlines", side_effect=lambda c, cb:
-                          cb("-rw-r--r-- 1 root root 1 Dec 30 19:44 ../bad.ts")):
+        def malformed(cmd, callback):
+            callback("-rw-r--r-- 1 root root 1 Dec 30 19:44 ../bad.ts")
+            return "226 OK"
+        with patch.object(self.ftp, "retrlines", side_effect=malformed):
             with self.assertRaises(ValueError):
                 h.listing(self.ftp)
+
+    def test_incomplete_listing(self):
+        with patch.object(self.ftp, "retrlines", return_value="200 OK"):
+            with self.assertRaises(ValueError):
+                h.listing(self.ftp)
+
+    def test_interval_expires_during_download(self):
+        self.ftp.files[Path("Serie/Tweede.ts")] = (3, "Dec", "30", "19:45")
+        with patch.object(h, "connect", return_value=contextlib.nullcontext(self.ftp)), \
+             patch.object(h.time, "monotonic", side_effect=[0, 1, 200, 201]):
+            h.sync(None, self.root, self.ftp.files, self.ftp.files, self.now, None, next_check=180)
+        self.assertEqual(self.target.read_bytes(), self.ftp.payload)
+        self.assertEqual(self.ftp.calls, 1)

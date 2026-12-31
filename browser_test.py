@@ -1,8 +1,10 @@
 """Optionele ontwikkeltest: Playwright met Chromium. Geen verbinding met echte hosts."""
 import json
+import secrets
 from unittest.mock import patch
 from playwright.sync_api import expect, sync_playwright
 from test_container import ContainerTests
+import humax
 import library as lib
 import media
 import preferences as pref
@@ -68,7 +70,7 @@ if __name__ == "__main__":
             assert "Intel Quick Sync" in conversion.inner_text()
             assert "2,5×" in conversion.inner_text() and "0:24 resterend" in conversion.inner_text().replace("\xa0"," ")
             rows.first.locator("img").evaluate("img=>window.posterBefore=img")
-            server.activity = "Geplande synchronisatie"
+            server.activity = server.SYNC_TASKS[1]
             job = {"id":"a"*32, "title":"Nieuw <programma>", "recorded":"2026-12-31T12:00:00",
                    "size":3000000000, "total":3000000000, "received":750000000, "ms":75000}
             server.worker_line(lib.DOWNLOADING + json.dumps(job))
@@ -114,7 +116,7 @@ if __name__ == "__main__":
             assert rows.count()==2
             page.once("dialog", lambda dialog: dialog.dismiss())
             stop.click()
-            assert server.activity == "Geplande synchronisatie"
+            assert server.activity == server.SYNC_TASKS[1]
             page.once("dialog", lambda dialog: dialog.accept())
             with page.expect_response("**/api/stop") as stopped:
                 stop.click()
@@ -131,6 +133,24 @@ if __name__ == "__main__":
             page.select_option("#filter", "all")
             assert rows.count()==2 and "Conversie mislukt" in rows.last.inner_text()
             assert page.locator("#sync").is_enabled() and page.locator("#stop").is_hidden()
+            test.post("options",{"host":"192.168.1.50", "pin":str(secrets.randbelow(10000)).zfill(4)})
+            server.watch.online = True
+            server.watch.due = server.time.monotonic()+180
+            server.watch.pending[job["id"]] = {**job,"remote":"growing"}
+            page.evaluate("refresh()")
+            expect(page.locator("#activity")).to_contain_text("Humax online · Volgende controle over")
+            assert "Wordt opgenomen" in rows.first.inner_text() and rows.count()==3
+            assert not rows.first.locator("button").count()
+            assert page.evaluate("document.body.scrollWidth") <= 375
+            page.click("#pause")
+            expect(page.locator("#activity")).to_contain_text("gepauzeerd")
+            assert page.locator("#sync").is_disabled() and rows.count()==2
+            page.click("#pause")
+            expect(page.locator("#sync")).to_be_enabled()
+            with patch.object(humax, "connect", side_effect=ConnectionRefusedError):
+                page.click("#sync")
+                page.evaluate("refresh()")
+                expect(page.locator("#activity")).to_contain_text("Humax offline",timeout=7000)
             page.set_viewport_size({"width":1280,"height":810})
             rows.first.locator(".lock").click()
             page.wait_for_selector(".locked")
@@ -150,21 +170,24 @@ if __name__ == "__main__":
             page.select_option("#filter", "locked")
             assert rows.count() == 1
             page.click("text=Instellingen")
+            page.fill("#host", "192.168.1.50")
             assert page.locator("#ftpPort").is_disabled()
             assert page.locator("#ftpPort").input_value() == "2121"
             assert page.locator("#layout").input_value() == "YYYY-MM-DD"
             page.select_option("#layout", "YYYY/MM/DD")
-            page.fill("#minutes", "45")
+            assert page.locator("#interval").input_value()=="3"
+            page.fill("#interval", "4")
             page.fill("#days", "20")
-            page.click("#add")
-            page.locator(".slot input").nth(2).fill("15:00")
-            page.locator(".slot input").nth(3).fill("16:00")
+            page.uncheck("#automatic")
+            page.fill("#stableChecks","3")
+            page.fill("#connectTimeout","6")
             with page.expect_response("**/api/options"):
                 page.click("text=Wijzigingen opslaan")
             page.wait_for_selector("#toast")
-            assert len(lib.options()["windows"]) == 2
+            assert not lib.options()["automatic"]
+            assert lib.options()["stableChecks"]==3 and lib.options()["connectTimeout"]==6
             assert lib.options()["layout"] == "YYYY/MM/DD"
-            assert lib.options()["minutes"] == 45 and lib.options()["days"] == 20
+            assert lib.options()["interval"] == 4 and lib.options()["days"] == 20
             page.click("#serverTab")
             assert page.locator("#bind").is_disabled()
             assert page.locator("#port").is_enabled()
@@ -181,7 +204,7 @@ if __name__ == "__main__":
             with page.expect_response("**/api/video"):
                 page.click("#videoOptions button")
             assert lib.options()["encoder"] == "required"
-            assert len(lib.options()["windows"]) == 2
+            assert not lib.options()["automatic"]
             result = {"time":"2026-12-31T12:00:00","rows":[
                 {"route":"Intel Quick Sync","method":"Veld via CPU","height":540,"audio":"AAC snel",
                  "cpu":1.5,"load":75,"speed":3,"perHour":900,"size":800000},

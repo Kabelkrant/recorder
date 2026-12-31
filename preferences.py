@@ -13,35 +13,22 @@ NAMES = {
     "activeIp": "FTP_ACTIVE_IP",
     "layout": "FOLDER_LAYOUT",
     "bind": "WEB_BIND", "port": "WEB_PORT", "access": "WEB_ACCESS_CODE",
-    "timezone": "TZ", "windows": "SYNC_WINDOWS", "minutes": "MANUAL_SYNC_MINUTES",
+    "timezone": "TZ", "automatic": "AUTO_SYNC", "interval": "SYNC_INTERVAL_MINUTES",
+    "connectTimeout": "FTP_CONNECT_TIMEOUT", "stableChecks": "STABLE_CHECKS",
     "cleanup": "AUTO_DELETE", "days": "RETENTION_DAYS", "encoder": "QUICK_SYNC",
     "speed": "PROXY_SPEED", "audio": "PROXY_AUDIO", "intel": "INTEL_PREFERENCE",
 }
 VIDEO = {"encoder", "speed", "audio", "intel"}
 DEFAULTS = {
     "host": "", "ftpPort": 21, "activeIp": "", "bind": "auto", "port": 8045,
-    "timezone": "Europe/Amsterdam", "windows": [["01:00", "02:00"]],
-    "minutes": 60, "cleanup": False, "days": 7, "encoder": "cpu",
+    "timezone": "Europe/Amsterdam", "automatic": True, "interval": 3,
+    "connectTimeout": 5, "stableChecks": 2, "cleanup": False, "days": 7, "encoder": "cpu",
     "speed": 0, "audio": "auto", "intel": "qsv",
     "layout": "YYYY-MM-DD",
 }
-RANGES = {"ftpPort": (1, 65535), "port": (1024, 65535), "days": (1, 3650), "minutes": (2, 1440)}
+RANGES = {"ftpPort": (1, 65535), "port": (1024, 65535), "days": (1, 3650),
+          "interval": (1, 1440), "connectTimeout": (1, 60), "stableChecks": (2, 10)}
 SECRETS = {"access", "pin"}
-
-
-def valid_windows(windows):
-    if not isinstance(windows, list) or len(windows) > 24:
-        return False
-    for pair in windows:
-        if not isinstance(pair, list) or len(pair) != 2 or not all(
-                isinstance(t, str) and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", t) for t in pair):
-            return False
-    last = ""
-    for start, end in sorted(windows):
-        if start >= end or start < last:
-            return False
-        last = end
-    return True
 
 
 def validate(key, value):
@@ -50,11 +37,7 @@ def validate(key, value):
         if type(value) is not int or not low <= value <= high:
             raise ValueError(f"{NAMES[key]}: kies een geheel getal van {low} t/m {high}.")
         return
-    if key == "windows":
-        if not valid_windows(value):
-            raise ValueError("SYNC_WINDOWS: kies niet-overlappende tijdvakken binnen één dag.")
-        return
-    if key == "cleanup" and type(value) is bool:
+    if key in ("cleanup", "automatic") and type(value) is bool:
         return
     if key == "speed" and type(value) is int and value in (0, 1, 2, 4):
         return
@@ -115,14 +98,15 @@ def environment(env):
             if value.lower() not in modes:
                 raise ValueError(f"{name}: gebruik true, false of required.")
             value = modes[value.lower()]
-        if key == "cleanup":
+        if key in ("cleanup", "automatic"):
             if value.lower() not in ("true", "false"):
                 raise ValueError(f"{name}: gebruik true of false.")
             value = value.lower() == "true"
-        if key == "windows":
-            value = [] if value.lower() == "off" else [s.strip().split("-") for s in value.split(",")]
         validate(key, value)
         values[key], locks[key] = value, name
+    # Een expliciet oud tijdvak mag niet stilzwijgend 24-uurs toegang inschakelen.
+    if "SYNC_WINDOWS" in env and "automatic" not in locks:
+        values["automatic"], locks["automatic"] = False, "SYNC_WINDOWS"
     return values, locks
 
 

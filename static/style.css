@@ -4,7 +4,7 @@
 body{margin:0;background:var(--base);color:var(--white);font:15px/1.5 system-ui,sans-serif}
 header{background:#121720;border-bottom:1px solid var(--line)}
 .bar,main{width:min(92%,1450px);margin:auto}
-.bar,nav,button,.tools,.status,.line,.brand,.check,.slot,.search,a{display:flex;align-items:center;gap:12px}
+.bar,nav,button,.tools,.status,.line,.brand,.check,.search,a{display:flex;align-items:center;gap:12px}
 .bar{gap:54px;height:80px}
 .brand{font-size:23px;font-weight:750;letter-spacing:-.9px}
 svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
@@ -28,7 +28,11 @@ main{padding:26px 0 80px}
 .status,.line{justify-content:space-between;flex-wrap:wrap}
 .status,p,small,time{color:var(--dim);font-size:14px}
 #jobs{font-variant-numeric:tabular-nums;color:var(--white)}
-#activity:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mint);margin-right:9px}
+#activity:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--dim);margin-right:9px}
+#activity.online:before{background:var(--mint)}
+#pause{font-size:inherit;padding:5px 9px}
+#disk{margin-left:auto}
+.growing,.incoming .thumbnail.growing{color:#ff9999}
 h1{font-size:34px;letter-spacing:-1.3px;margin:32px 0 20px}
 h1 small{vertical-align:middle;letter-spacing:0;border:1px solid var(--line);font-size:14px;border-radius:8px;padding:3px 9px;margin-left:6px}
 h2{font-size:18px;margin:0;letter-spacing:-.35px}
@@ -83,12 +87,10 @@ article,#events,dialog{background:var(--panel);border:1px solid var(--line);bord
 article{padding:24px;margin-bottom:18px}
 article input,article select,article button,dialog button,dialog a{background:#101620;max-width:100%}
 article p{margin:7px 0 18px}
-.slot{margin-bottom:12px;flex-wrap:wrap}
 #settings label:not(.check){display:block;margin:16px 0}
 #settings label:not(.check) input{display:block;width:100%;margin-top:7px}
 #settings small{font-size:12px;overflow-wrap:anywhere}
 #settings small.managed,#restart{color:var(--mint)}
-#settings fieldset{margin:0;padding:0;min-width:0;border:0}
 #settings input:disabled,#settings button:disabled{opacity:.6;cursor:not-allowed}
 #settings .check{flex-wrap:wrap}
 #settings form{min-width:0}
@@ -138,8 +140,6 @@ video{display:block;width:100%;max-height:60vh;margin-top:16px;background:black}
  #events>div{grid-template-columns:1fr auto}
  #events span{grid-column:1/-1}
  article,dialog{padding:16px}
- .slot{gap:6px}
- .slot>*{padding:6px}
 }
 @media(max-width:600px){
  .status{row-gap:4px}

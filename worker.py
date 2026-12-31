@@ -1,10 +1,10 @@
-"""Afzonderlijk proces: de eindtijd geldt ook tijdens blokkerende FTP-verbindingen."""
+"""Onderbreekbare download van de in het geheugen gecontroleerde opnames."""
 from datetime import datetime
 import ftplib
 import json
+from pathlib import Path
 import signal
 import sys
-import time
 
 import humax
 import library as lib
@@ -26,48 +26,26 @@ def progress(status):
     print(lib.DOWNLOADING + json.dumps(status), flush=True)
 
 
-def run(end):
-    config = lib.endpoint()
-    signal.signal(signal.SIGALRM, humax.stop)
+def run():
     signal.signal(signal.SIGTERM, cancel)
-    signal.setitimer(signal.ITIMER_REAL, max(.01, end - time.time()))
+    request = json.load(sys.stdin)
+    queue = request["queue"]
+    files = {Path(p): tuple(stamp) for group in queue.values() for p, stamp in group["files"].items()}
+    if any(p.is_absolute() or ".." in p.parts or p.suffix.lower() not in humax.EXTENSIONS for p in files):
+        raise ValueError("Ongeldig bronpad")
+    descriptions = {p: group["description"] for p, group in queue.items()}
+    opts = lib.options()
     with humax.sync_lock(lib.DATA):
-        now = datetime.now()
-        for attempt in range(6):
-            try:
-                with humax.connect(config) as ftp:
-                    first = humax.scan(ftp)
-                break
-            except (ConnectionError, TimeoutError, ftplib.error_temp):
-                if attempt == 5:
-                    raise
-                print("Tuner tijdelijk niet bereikbaar. Nieuwe poging over 30 seconden.")
-                time.sleep(30)
-        lib.observe(first, {})
-        print(f"{len(first)} bestanden gevonden. Tweede meting over 90 seconden.")
-        time.sleep(90)
-        with humax.connect(config) as ftp:
-            second = humax.scan(ftp)
-        lib.observe(first, second)
-        result = humax.sync(config, lib.DATA, first, second, now, end, lib.options()["layout"],
-                            on_complete=notify, on_progress=progress)
-        if not result and first == second and second:
-            # Laat een al gestarte lokale opruiming altijd afmaken.
-            signal.setitimer(signal.ITIMER_REAL, 0)
-            signal.signal(signal.SIGTERM, signal.SIG_IGN)
-            lib.observe(first, second, complete=True)
-        else:
-            print("Bewaartermijnen niet bijgewerkt: onvolledige, lege of veranderde inventaris.")
-        return result
+        return humax.sync(lib.endpoint(opts), lib.DATA, files, files, datetime.now(), None, opts["layout"],
+                          on_complete=notify, on_progress=progress, descriptions=descriptions,
+                          next_check=request["next"])
 
 
 if __name__ == "__main__":
     try:
-        sys.exit(run(float(sys.argv[1])))
+        sys.exit(run())
     except Cancelled:
         sys.exit(2)
-    except humax.Deadline:
-        sys.exit("Eindtijd bereikt. Onvoltooide bestanden zijn uitgesteld.")
     except (humax.PinFileError, humax.UnexpectedDataPeer) as exc:
         sys.exit(str(exc))
     except ftplib.Error as exc:

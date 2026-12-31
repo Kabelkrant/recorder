@@ -16,12 +16,16 @@
       <button data-tab="logs">Logboek</button>
       <button data-tab="settings">Instellingen</button>
     </nav>
-    <button class="accent" id="sync"><svg viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 15 3M4 13a8 8 0 0 0 15 3"/></svg><span>Nu synchroniseren</span></button>
+    <button class="accent" id="sync"><svg viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 15 3M4 13a8 8 0 0 0 15 3"/></svg><span>Nu controleren</span></button>
     <button id="stop" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg><span>Synchronisatie stoppen</span></button>
   </div>
 </header>
 <main>
-  <div class="status"><span id="activity"></span><span id="jobs" hidden></span><span id="disk"></span></div>
+  <div class="status">
+    <span id="activity"></span>
+    <button id="pause" hidden>Synchronisatie pauzeren</button>
+    <span id="jobs" hidden></span><span id="disk"></span>
+  </div>
   <section id="library">
     <div class="line"><h1>Opnames <small id="count"></small></h1>
       <button id="scan" title="Lees de lokale opnamemappen opnieuw zonder contact met de Humax">
@@ -77,14 +81,13 @@
           <label>FTP-pincode <small data-source="pin"></small><input id="pin" type="password" maxlength="4" pattern="[0-9]{4}" inputmode="numeric" autocomplete="off"></label>
         </article>
         <article>
-          <h2>Dagelijkse synchronisatie</h2>
+          <h2>Synchronisatie</h2>
+          <label class="check"><input type="checkbox" id="automatic"> Automatisch controleren <small data-source="automatic"></small></label>
+          <label>Controle-interval (minuten) <small data-source="interval"></small><input id="interval" type="number" min="1" max="1440" required></label>
+          <label>Verbindingstime-out (seconden) <small data-source="connectTimeout"></small><input id="connectTimeout" type="number" min="1" max="60" required></label>
+          <label>Gelijke metingen nodig <small data-source="stableChecks"></small><input id="stableChecks" type="number" min="2" max="10" required></label>
+          <p>Recorder wacht tot de opname en bijbestanden minstens 90 seconden gelijk zijn. Als de Humax uit staat, probeert Recorder het na het interval opnieuw. Gewone controles blijven buiten het logboek.</p>
           <label>Tijdzone <small data-source="timezone"></small><input id="timezone" required></label>
-          <p>Kies tijden waarop de tuner aanstaat. <small data-source="windows"></small></p>
-          <fieldset id="schedule">
-            <div id="windows"></div>
-            <button type="button" id="add">+ Tijdvak toevoegen</button>
-          </fieldset>
-          <label>Handmatige synchronisatie (minuten) <small data-source="minutes"></small><input id="minutes" type="number" min="2" max="1440" required></label>
         </article>
         <article>
           <h2>Opslag</h2>
@@ -113,7 +116,7 @@
         <button id="diagnose">Test uitvoeren</button>
         <pre id="report"></pre><button id="copy" hidden>Rapport kopiëren</button>
       </article>
-      <article><h2>Handmatig ophalen</h2><p>‘Nu synchroniseren’ start direct voor maximaal <span id="limit"></span> minuten, ook buiten de dagelijkse planning. Zet eerst de Humax aan.</p></article></aside>
+      <article><h2>Handmatig ophalen</h2><p>‘Nu controleren’ doet één meting. Staat automatisch controleren uit? Herhaal dan de controle na minstens 90 seconden tot de opname stabiel is.</p></article></aside>
     </div>
     <div class="columns" id="videoSettings" hidden>
       <form id="videoOptions">

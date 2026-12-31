@@ -5,6 +5,7 @@
 !library.py
 !worker.py
 !media.py
+!monitor.py
 !remnants.py
 !transcode.py
 !server.py

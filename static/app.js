@@ -133,7 +133,7 @@ const recordingDate = new Intl.DateTimeFormat("nl-NL",{day:"2-digit",month:"2-di
 function recordingRow(item) {
   const el = node("li", undefined, "recording");
   el.dataset.id = item.id;
-  const pending = item.proxy==="download";
+  const pending = item.proxy==="download" || item.proxy==="remote";
   const open = node(pending ? "div" : "button", undefined, "open-recording");
   if (pending) {
     open.tabIndex=0;
@@ -154,6 +154,9 @@ function recordingRow(item) {
     image.onerror = () => image.remove();
     if (ready) thumb.innerHTML = '<svg viewBox="0 0 24 24" class="play"><path d="M6 4l13 8-13 8z"/></svg>';
     thumb.prepend(image);
+  } else if (item.remote) {
+    thumb.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg>';
+    thumb.classList.toggle("growing",item.remote==="growing");
   } else if (pending) {
     thumb.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>';
   } else {
@@ -179,6 +182,11 @@ function recordingRow(item) {
     meta.append(node("span", status[item.proxy], item.proxy==="fout" ? "warning" : ""));
   }
   meta.append(node("span",size(item.size),"file-size"));
+  if (item.remote) {
+    const labels={measuring:"Stabiliteit controleren",growing:"Wordt opgenomen",queued:"Wacht op download"};
+    const extra=item.proxy==="remote" ? "" : ` · ${size(item.remoteSize)} op Humax`;
+    meta.append(node("span",labels[item.remote]+extra,item.remote));
+  }
   if (item.missing) {
     const warning = node("span","Ontbreekt op Humax sinds ","warning");
     warning.append(node("time",recordingDate.format(new Date(item.missing*1000))));
@@ -233,13 +241,20 @@ $("recordings").onkeydown = event => {
 function render() {
   if (!state) return;
   const filters = {all:()=>true, locked:i=>i.locked, missing:i=>i.missing, ready:i=>i.proxy==="klaar",
-    active:i=>i.proxy==="bezig" || i.id===state.download?.id,
+    active:i=>i.proxy==="bezig" || i.remote || i.id===state.download?.id,
     error:i=>i.proxy==="fout", pending:i=>["bezig","wachtrij"].includes(i.proxy)};
   const sorts = {new:(a,b)=>b.recorded.localeCompare(a.recorded),old:(a,b)=>a.recorded.localeCompare(b.recorded),
     title:(a,b)=>a.title.localeCompare(b.title,"nl"),size:(a,b)=>b.size-a.size};
-  const library=state.items.slice();
   const job=state.download;
-  if (job && !library.some(i=>i.id===job.id)) library.push({...job,proxy:"download",managed:true});
+  const byId=new Map(state.items.map(i=>[i.id,i]));
+  for (const remote of state.tuner.pending) {
+    if (remote.id===job?.id) continue;
+    const local=byId.get(remote.id);
+    byId.set(remote.id,local ? {...local,remote:remote.remote,remoteSize:remote.size} :
+      {...remote,proxy:"remote",managed:true});
+  }
+  if (job && !byId.has(job.id)) byId.set(job.id,{...job,proxy:"download",managed:true});
+  const library=Array.from(byId.values());
   const items = library.filter(filters[$("filter").value])
     .filter(i=>i.title.toLowerCase().includes($("search").value.toLowerCase().trim())).sort(sorts[$("sort").value]);
   $("count").textContent = items.length;
@@ -267,27 +282,29 @@ function render() {
   $("empty").hidden = !!items.length;
   $("emptyTitle").textContent = library.length ? "Geen resultaten" : "Nog geen opnames";
   $("emptyNote").textContent = library.length ? "Pas je zoekopdracht of filter aan." :
-    state.configured ? "Zet de Humax aan en kies ‘Nu synchroniseren’." : "Stel het Humax-adres en de FTP-pincode in om je eerste opnames op te halen.";
+    state.configured ? "Zet de Humax aan om opnames op te halen." : "Stel het Humax-adres en de FTP-pincode in om je eerste opnames op te halen.";
   $("setup").hidden = !!library.length || state.configured;
 }
 
-function slot(start="", end="") {
-  const line = node("div",undefined,"slot");
-  for (const [label,value] of [["Van",start],["Tot",end]]) {
-    const input = node("input");
-    input.type="time";
-    input.required=true;
-    input.value=value;
-    input.setAttribute("aria-label",label);
-    if (label==="Tot") line.append("tot");
-    line.append(input);
+function tunerStatus() {
+  const t=state.tuner;
+  const parts=[];
+  if (state.activity) parts.push(state.activity+"…");
+  if (!state.configured) parts.push("FTP nog instellen");
+  else if (t.paused) parts.push("Synchronisatie gepauzeerd");
+  else {
+    parts.push(t.message || (t.online ? "Humax online" : t.online===false ? "Humax offline" : "Nog niet gecontroleerd"));
+    if (t.last) parts.push("Laatste controle "+recordingTime.format(new Date(t.last*1000)));
+    if (t.next===null) parts.push("Handmatig");
+    else {
+      const left=Math.max(0,t.next-Math.floor((performance.now()-state.receivedAt)/1000));
+      if (left) parts.push((t.online===false ? "Nieuwe poging" : "Volgende controle")+" over "+clock(left));
+      else if (state.download) parts.push("Controle na download");
+      else if (!state.activity) parts.push("Controle gepland");
+    }
   }
-  const remove = node("button","×");
-  remove.type="button";
-  remove.setAttribute("aria-label","Tijdvak verwijderen");
-  remove.onclick=()=>line.remove();
-  line.append(remove);
-  $("windows").append(line);
+  $("activity").classList.toggle("online",!!t.online && !t.paused && !t.message);
+  $("activity").textContent=parts.join(" · ");
 }
 
 function logs() {
@@ -300,21 +317,20 @@ function logs() {
   $("events").replaceChildren(...(rows.length ? rows : [node("div","Geen meldingen")]));
 }
 
-const generalFields=["host","ftpPort","activeIp","timezone","minutes","days","layout"];
+const generalFields=["host","ftpPort","activeIp","timezone","interval","connectTimeout","stableChecks","days","layout"];
 const videoFields=["encoder","intel","audio","speed"];
 function showSources() {
-  const targets={windows:"schedule"};
   document.querySelectorAll("[data-source]").forEach(label=>{
     const key=label.dataset.source;
     const locked=!!state.locked[key];
-    $(targets[key] || key).disabled=locked;
+    $(key).disabled=locked;
     label.textContent=locked ? `Docker · ${state.sources[key]}` : state.sources[key];
     label.classList.toggle("managed",locked);
   });
   $("managed").hidden=!Object.keys(state.locked).length;
   $("videoOptions").querySelector("button").disabled=videoFields.every(k=>state.locked[k]);
   $("listener").querySelector("button").disabled=!!(state.locked.bind && state.locked.port);
-  $("options").querySelector(".accent").disabled=[...generalFields,"pin","cleanup","windows"].every(k=>state.locked[k]);
+  $("options").querySelector(".accent").disabled=[...generalFields,"pin","cleanup","automatic"].every(k=>state.locked[k]);
   $("restart").hidden=!state.restart;
   $("restart").textContent="Herstart de container om het nieuwe luisteradres of de interne poort toe te passen. Controleer ook de poortkoppelingen in Compose.";
 }
@@ -364,9 +380,10 @@ async function refresh() {
     const data=await res.json();
     if (requestId!==refreshId) return;
     state=data;
+    state.receivedAt=performance.now();
     const opts = state.options;
     if (first) {
-      opts.windows.forEach(w=>slot(...w));
+      $("automatic").checked=opts.automatic;
       $("cleanup").checked=opts.cleanup;
       for (const id of videoFields) $(id).value=opts[id];
       for (const id of [...generalFields,"bind","port"]) $(id).value=opts[id];
@@ -374,10 +391,13 @@ async function refresh() {
     showSources();
     summary();
     performanceResult();
-    $("limit").textContent=opts.minutes;
     $("pin").placeholder=state.pin_set ? "Ingesteld" : "Vier cijfers";
     $("scan").disabled=$("sync").disabled=$("diagnose").disabled=$("videoTest").disabled=!!state.activity;
     $("sync").hidden=state.can_stop || state.stopping;
+    $("sync").disabled ||= state.tuner.paused;
+    $("pause").hidden=!state.configured && !state.tuner.paused;
+    $("pause").disabled=state.stopping;
+    $("pause").textContent=state.tuner.paused ? "Synchronisatie hervatten" : "Synchronisatie pauzeren";
     $("stop").hidden=!$("sync").hidden;
     $("stop").disabled=state.stopping;
     $("stop").querySelector("span").textContent=state.stopping ? "Stoppen…" : "Synchronisatie stoppen";
@@ -386,13 +406,12 @@ async function refresh() {
     $("videoResult").textContent=state.activity==="Videotest" ? "Test loopt…" : state.video_test ?
       [state.video_test.tijd,...Object.entries(state.video_test).filter(([k])=>k!=="tijd")
         .map(([k,v])=>`${k}: ${v}`)].join("\n") : "";
-    $("activity").textContent=state.activity ? state.activity+"…" : !state.configured ? "FTP nog instellen" :
-      opts.windows.length ? "Dagelijks · "+opts.windows.map(w=>w.join("–")).join(", ") : "Planning uit";
+    tunerStatus();
     $("disk").textContent=size(state.free)+" vrij";
     $("disk").title="Gemeten bij de laatste download, bibliotheekscan of videoconversie";
     $("report").textContent=state.report ? JSON.stringify(state.report,null,2) : "";
     $("copy").hidden=!state.report;
-    const fingerprint=JSON.stringify([state.items,state.configured,state.download?.id]);
+    const fingerprint=JSON.stringify([state.items,state.configured,state.download?.id,state.tuner.pending]);
     if (previous!==fingerprint) { render(); previous=fingerprint; }
     else updateMeters();
     if (tab==="logs") { events=await (await fetch("/api/events")).json(); logs(); }
@@ -403,8 +422,12 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>openTab(b.datas
 for (const id of ["filter","sort","search"]) $(id).oninput=render;
 $("category").oninput=$("logsearch").oninput=logs;
 $("setup").onclick=()=>openTab("settings");
-$("add").onclick=()=>slot();
 $("sync").onclick=()=>post("start/sync");
+$("pause").onclick=()=>{
+  if (!state.tuner.paused && state.can_stop &&
+      !confirm("Pauzeren? Een lopende download wordt afgebroken en begint na hervatten opnieuw. Videoconversies gaan door.")) return;
+  post(state.tuner.paused ? "resume" : "pause");
+};
 $("stop").onclick=async()=>{
   if (!confirm("Synchronisatie stoppen? De lopende download gaat verloren en begint de volgende keer opnieuw. Voltooide opnames blijven bewaard en videoconversies gaan door.")) return;
   $("stop").disabled=true;
@@ -487,9 +510,9 @@ $("options").onsubmit=async e=>{
   const days=Number($("days").value);
   if (cleanup && (!state.options.cleanup || days<state.options.days)
     && !confirm(`Opnames die minstens ${days} dag(en) ontbreken kunnen bij de volgende controle definitief worden gewist. Doorgaan?`)) return;
-  const windows=Array.from(document.querySelectorAll(".slot"),line=>Array.from(line.querySelectorAll("input"),i=>i.value));
-  const edits={windows,cleanup,days,host:$("host").value.trim(),activeIp:$("activeIp").value.trim(),ftpPort:Number($("ftpPort").value),
-    minutes:Number($("minutes").value),timezone:$("timezone").value.trim(),layout:$("layout").value};
+  const edits={automatic:$("automatic").checked,cleanup,days,host:$("host").value.trim(),activeIp:$("activeIp").value.trim(),ftpPort:Number($("ftpPort").value),
+    interval:Number($("interval").value),connectTimeout:Number($("connectTimeout").value),
+    stableChecks:Number($("stableChecks").value),timezone:$("timezone").value.trim(),layout:$("layout").value};
   if ($("pin").value) edits.pin=$("pin").value;
   if (await saveChanges(edits)) {
     $("pin").value="";
@@ -513,6 +536,7 @@ async function poll() {
   if (polling) return;
   polling=true;
   try {
+    if (state && performance.now()-state.receivedAt<6000) tunerStatus();
     if (++ticks>=5) {
       ticks=0;
       await refresh();

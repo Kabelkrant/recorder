@@ -16,6 +16,7 @@ from unittest.mock import patch
 import humax
 import library as lib
 import media
+import monitor
 import preferences as pref
 import remnants
 import server
@@ -38,6 +39,9 @@ class ContainerTests(unittest.TestCase):
         env = patch.multiple(pref, OVERRIDES={}, LOCKS={})
         env.start()
         self.addCleanup(env.stop)
+        watch = patch.object(server, "watch", monitor.Monitor())
+        watch.start()
+        self.addCleanup(watch.stop)
         lib.init()
         server.init_login()
         self.client = server.app.test_client()
@@ -268,11 +272,11 @@ class ContainerTests(unittest.TestCase):
     def test_encoder_independent(self):
         self.assertEqual(lib.options()["encoder"], "cpu")
         self.assertEqual(self.post("video", {"encoder":"auto"}).status_code, 204)
-        self.assertEqual(self.post("options", {"windows":[], "cleanup":False}).status_code, 204)
+        self.assertEqual(self.post("options", {"automatic":False, "cleanup":False}).status_code, 204)
         self.assertEqual(lib.options()["encoder"], "auto")
         self.assertEqual(self.post("video", {"encoder":"qsv"}).status_code, 400)
         self.assertEqual(self.post("video", {"encoder":"cpu"}).status_code, 204)
-        self.assertEqual(lib.options()["windows"], [])
+        self.assertFalse(lib.options()["automatic"])
 
     def test_video_test_without_tuner(self):
         with patch.object(media,"qsv_available",return_value=False), \
@@ -497,7 +501,7 @@ class ContainerTests(unittest.TestCase):
     def test_idle_without_disk_access(self):
         # Laat de videowachtrij leeglopen en simuleer een geconfigureerde tuner.
         lib.finish(lib.claim())
-        lib.put("options", {"host":"192.168.1.50", "windows":[]})
+        lib.put("options", {"host":"192.168.1.50", "automatic":False})
         (lib.CONFIG / "ftp.json").touch()
         lib.init()
         lib.log("In rust", "Systeem")
@@ -543,8 +547,9 @@ class ContainerTests(unittest.TestCase):
         self.assertEqual(self.get("/api/progress").status_code, 401)
 
     def test_scan_after_sync(self):
-        for kind, code in (("Geplande synchronisatie", 0), ("Handmatige synchronisatie", 1)):
+        for code, kind in enumerate(server.SYNC_TASKS):
             with self.subTest(kind=kind), patch.object(subprocess, "Popen") as process, \
+                 patch.object(server.watch, "check", return_value={"Test.ts":{}}), \
                  patch.object(lib, "index", wraps=lib.index) as scan:
                 proc = process.return_value
                 proc.stdout = [lib.DOWNLOADING + json.dumps({
@@ -552,7 +557,7 @@ class ContainerTests(unittest.TestCase):
                     "size":500,"total":500,"ms":0,"received":0})]
                 proc.returncode = code
                 self.assertTrue(server.busy.acquire(False))
-                server.execute(kind, server.time.time()+60)
+                server.execute(kind)
                 scan.assert_called_once_with()
                 self.assertFalse(server.busy.locked())
                 self.assertIsNone(self.get("/api/progress").json["download"])
@@ -565,6 +570,8 @@ class ContainerTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/stop", base_url=self.address, json={}).status_code, 403)
         self.post("logout")
         self.assertEqual(self.post("stop").status_code, 401)
+        self.assertEqual(self.post("pause").status_code, 401)
+        self.assertEqual(self.post("resume").status_code, 401)
 
     def test_stop_before_worker_starts(self):
         for task in server.SYNC_TASKS:
@@ -574,20 +581,21 @@ class ContainerTests(unittest.TestCase):
                 self.assertEqual(self.post("stop").status_code, 202)
                 self.assertTrue(self.get().json["stopping"])
                 self.assertEqual(self.post("stop").status_code, 202)
-                server.execute(task, server.time.time()+60)
+                server.execute(task)
                 process.assert_not_called()
                 self.assertFalse(server.busy.locked())
-                self.assertIn("gestopt op verzoek", lib.events()[0]["message"])
+                self.assertFalse(lib.events())
 
     def test_stop_during_download_and_recover_after_kill(self):
         # Echte worker en signalen, met een gesimuleerde FTP-overdracht die
         # na het eerste blok wacht. Het eerder opgeslagen origineel blijft intact.
         code = """
-import contextlib, runpy, signal, sys, time
+import contextlib, io, json, runpy, signal, sys
+from datetime import datetime
 from pathlib import Path
 import humax, library as lib
 from test_humax import Fake
-lib.DATA, lib.CONFIG = map(Path, sys.argv[2:])
+lib.DATA, lib.CONFIG = map(Path, sys.argv[1:])
 ftp = Fake()
 def transfer(cmd, callback, size):
     callback(b'ab')
@@ -595,12 +603,14 @@ def transfer(cmd, callback, size):
     signal.pause()
 ftp.retrbinary = transfer
 humax.connect = lambda _: contextlib.nullcontext(ftp)
-time.sleep = lambda seconds: None
+path, = ftp.files
+group = {"files":{str(path):ftp.files[path]}, "description":lib.sc.describe(path, datetime.now())}
+sys.stdin = io.StringIO(json.dumps({"queue":{str(path):group}, "next":None}))
 runpy.run_module('worker', run_name='__main__')
 """
         for hard in (False, True):
             task = server.SYNC_TASKS[0]
-            with subprocess.Popen([sys.executable, "-u", "-c", code, str(server.time.time()+30),
+            with subprocess.Popen([sys.executable, "-u", "-c", code,
                                    str(lib.DATA), str(lib.CONFIG)], stdout=subprocess.PIPE,
                                   text=True) as proc, patch.object(server, "activity", task), \
                  patch.object(server, "sync_process", proc):
@@ -727,7 +737,7 @@ runpy.run_module('worker', run_name='__main__')
         self.assertEqual(len(self.get().json["items"]), 1)
         with patch.object(humax, "connect") as ftp, patch.object(subprocess, "Popen") as worker:
             self.assertTrue(server.busy.acquire(False))
-            server.execute("Bibliotheek scannen", None)
+            server.execute("Bibliotheek scannen")
             ftp.assert_not_called()
             worker.assert_not_called()
         self.assertEqual(len(self.get().json["items"]), 2)
@@ -746,15 +756,176 @@ runpy.run_module('worker', run_name='__main__')
         self.assertFalse(lib.overview())
 
     def test_schedule(self):
-        (lib.CONFIG / "ftp.json").touch()
-        windows = [["01:00","02:00"],["14:30","15:00"]]
-        self.assertEqual(self.post("options", {"host":"192.168.1.50", "windows":windows}).status_code, 204)
+        self.assertEqual(self.post("options", {"host":"192.168.1.50", "pin":str(secrets.randbelow(10000)).zfill(4)}).status_code, 204)
+        self.assertTrue(lib.options()["automatic"])
+        self.assertEqual(lib.options()["interval"], 3)
+        self.assertEqual(lib.options()["stableChecks"], 2)
+        self.assertEqual(lib.options()["connectTimeout"], 5)
+        with patch.object(server.time, "monotonic", return_value=100), \
+             patch.object(humax, "connect", side_effect=ConnectionRefusedError):
+            server.check_tuner()
+            self.assertEqual(self.get().json["tuner"]["next"], 180)
         with patch.object(server, "launch", return_value=True) as launch:
-            for h,m in [(0,59),(1,0),(1,1),(2,0),(14,30),(14,35),(15,0)]:
-                server.schedule(datetime(2026,12,30,h,m))
+            server.schedule(279)
+            launch.assert_not_called()
+            server.schedule(280)
+            launch.assert_called_once_with(server.SYNC_TASKS[1])
+            self.assertEqual(self.post("pause").status_code, 204)
+            lib.init()
+            self.assertTrue(self.get().json["tuner"]["paused"])
+            self.assertIsNone(self.get().json["tuner"]["next"])
+            self.assertEqual(self.post("start/sync").status_code, 409)
+            server.schedule(600)
+            launch.assert_called_once()
+            self.assertEqual(self.post("resume").status_code, 204)
+            server.schedule(601)
             self.assertEqual(launch.call_count, 2)
-        windows[1] = ["01:30","04:00"]
-        self.assertEqual(self.post("options", {"windows":windows}).status_code, 400)
+            self.assertEqual(self.post("options", {"automatic":False}).status_code, 204)
+            server.schedule(800)
+            self.assertEqual(launch.call_count, 2)
+            self.assertEqual(self.post("start/sync").status_code, 202)
+            self.assertEqual(launch.call_args.args, (server.SYNC_TASKS[0],))
+        for bad in ({"windows":[]}, {"automatic":1}, {"interval":0}, {"stableChecks":1}, {"connectTimeout":61}):
+            self.assertEqual(self.post("options",bad).status_code,400)
+
+    def test_explicit_old_schedule_requires_opt_in(self):
+        for windows in ([], [["01:00","02:00"]]):
+            lib.put("options", {"windows":windows,"minutes":30})
+            self.assertFalse(lib.options()["automatic"])
+            self.assertEqual(self.post("options", {"automatic":True}).status_code,204)
+            self.assertTrue(lib.options()["automatic"])
+            self.assertNotIn("windows",lib.get("options"))
+        pref.OVERRIDES, pref.LOCKS = pref.environment({"SYNC_WINDOWS":"01:00-03:00"})
+        self.assertFalse(lib.options()["automatic"])
+        self.assertEqual(self.post("options", {"automatic":True}).status_code,409)
+        pref.OVERRIDES, pref.LOCKS = pref.environment({"SYNC_WINDOWS":"off","AUTO_SYNC":"true"})
+        self.assertTrue(lib.options()["automatic"])
+
+    def test_silent_checks_in_memory(self):
+        opts = {"host":"192.168.1.50", "pin":str(secrets.randbelow(10000)).zfill(4)}
+        self.assertEqual(self.post("options", opts).status_code, 204)
+        known = {Path(self.movie.name).with_suffix(ext): tuple(stamp)
+                 for ext, stamp in lib.managed_rows()[0]["source"]["files"].items()}
+        events = lib.events()
+        with patch.object(humax, "connect") as ftp, patch.object(humax, "scan", return_value=known), \
+             patch.object(lib, "log") as log, patch.object(lib, "index") as scan, \
+             patch.object(lib, "load") as load, patch.object(sc, "locked") as lock, \
+             patch.object(humax,"read_credentials") as credentials, patch.object(subprocess,"Popen") as worker:
+            for i in range(10):
+                with patch.object(server.time, "monotonic", return_value=180*i):
+                    server.check_tuner()
+                    self.assertTrue(self.get().json["tuner"]["online"])
+            ftp.side_effect = TimeoutError
+            for _ in range(10):
+                server.check_tuner()
+                self.assertFalse(self.get().json["tuner"]["online"])
+            self.assertEqual(lib.events(), events)
+            for call in (log, scan, load, lock, credentials, worker):
+                call.assert_not_called()
+
+    def test_growth_companions_and_manual_checks(self):
+        files = self.other.copy()
+        video, = files
+        watch = server.watch
+        self.assertFalse(watch.measure(files, 0, 2))
+        number, = watch.pending
+        self.assertEqual(watch.pending[number]["remote"], "measuring")
+        files = {video: (10, "Dec", "30", "20:46")}
+        self.assertFalse(watch.measure(files, 180, 2))
+        self.assertEqual(watch.pending[number]["remote"], "growing")
+        self.assertFalse(watch.measure(files, 269, 2))
+        files = files | {video.with_suffix(".nts"): (1, "Dec", "30", "20:46")}
+        self.assertFalse(watch.measure(files, 270, 2))
+        files = files | {video.with_suffix(".nts"): (1, "Dec", "30", "20:47")}
+        self.assertFalse(watch.measure(files, 450, 2))
+        self.assertFalse(watch.measure(files, 540, 3))
+        files = files | {Path("nieuw.ts"): (2, "Dec", "30", "20:48")}
+        queue = watch.measure(files, 720, 3)
+        self.assertEqual(list(queue), [str(video)])
+        self.assertEqual(queue[str(video)]["description"]["id"], number)
+        self.assertEqual(watch.pending[number]["remote"], "queued")
+        self.assertEqual(len(queue[str(video)]["files"]), 2)
+        self.assertFalse(lib.events())
+
+    def test_failed_inventory_breaks_stability_and_protects_retention(self):
+        self.observe(1)
+        watch = server.watch
+        with patch.object(humax, "connect"), patch.object(lib, "poll_endpoint"), \
+             patch.object(humax, "scan", side_effect=[self.other, ConnectionResetError, self.other,
+                                                      ValueError, self.other, {}, self.other]), \
+             patch.object(subprocess, "Popen") as worker:
+            for i in range(7):
+                with patch.object(server.time, "monotonic", return_value=180*i):
+                    server.check_tuner()
+                self.assertEqual(len(watch.pending), int(i%2==0))
+                self.assertEqual(sc.read(self.movie)["checks"], 1)
+            worker.assert_not_called()
+        self.assertFalse(lib.events())
+
+    def test_cancel_during_scan_skips_retention(self):
+        self.observe(1)
+        def pause(ftp):
+            self.assertEqual(self.post("pause").status_code, 202)
+            return self.other
+        with patch.object(server, "activity", server.SYNC_TASKS[1]), patch.object(lib, "poll_endpoint"), \
+             patch.object(humax,"connect"), patch.object(humax,"scan",side_effect=pause), \
+             patch.object(lib,"observe") as retention:
+            server.check_tuner()
+            retention.assert_not_called()
+        self.assertFalse(server.watch.pending)
+
+    def test_retention_after_stable_inventory_needs_no_recurring_writes(self):
+        watch = server.watch
+        # Een reeds gedownloade tweede opname blijft op de tuner staan.
+        original = lib.managed_rows()[0]
+        self.movie = lib.DATA / "Andere_20261230_2044.ts"
+        self.movie.write_bytes(b"0123456789")
+        self.movie.with_suffix(".nts").write_bytes(b"abc")
+        self.mark_managed()
+        lib.index()
+        files = {Path(self.movie.name): (10,"Dec","30","20:44")}
+        with patch.object(lib.time, "time", return_value=86400):
+            for now in (0, 60):
+                self.assertFalse(watch.measure(files, now, 2))
+                self.assertIsNone(lib.current(original["id"])[1]["missing"])
+            for now in (120, 180):
+                self.assertFalse(watch.measure(files, now, 2))
+            self.assertEqual(lib.current(original["id"])[1]["checks"], 2)
+            with patch.object(sc,"locked") as lock:
+                watch.measure(files, 360, 2)
+                lock.assert_not_called()
+        with patch.object(lib.time, "time", return_value=8*86400):
+            watch.measure(files, 7*86400, 2)
+        self.assertEqual([row["id"] for row in lib.overview()], [self.number])
+        self.assertEqual(lib.events()[0]["kind"], "Opschoning")
+
+    def test_ftp_monitor_to_real_worker(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from test_ftp import peer
+        address = "127.0.0.1"
+        with socket.socket() as listener, ThreadPoolExecutor(max_workers=1) as pool, \
+             patch.dict(os.environ, DATA_DIR=str(lib.DATA), CONFIG_DIR=str(lib.CONFIG)):
+            listener.bind((address, 0))
+            listener.listen(1)
+            listener.settimeout(8)
+            lib.put("options", {"host":address, "ftpPort":listener.getsockname()[1]})
+            server.save_private("ftp.json", json.dumps(["HumaxFTP",str(secrets.randbelow(10000)).zfill(4)]))
+            lib.refresh_pin()
+            def serve():
+                return [peer(listener, address, address) for _ in range(4)]
+            connections = pool.submit(serve)
+            start = server.time.monotonic()
+            for i in range(3):
+                with patch.object(server.time, "monotonic", return_value=start+180*i):
+                    server.check_tuner()
+                if i == 0:
+                    number, = server.watch.pending
+                    self.assertFalse(lib.events())
+                else:
+                    self.assertFalse(server.watch.pending)
+                    self.assertEqual(len(lib.events()), 1)
+                    self.assertEqual(lib.current(number)[0].read_bytes(), b"test")
+            self.assertEqual(list(map(len,connections.result(timeout=10))), [1,1,2,1])
 
     def test_environment_locks(self):
         variables = {
@@ -763,7 +934,7 @@ runpy.run_module('worker', run_name='__main__')
             "WEB_BIND":"127.0.0.1", "WEB_PORT":"8050", "WEB_ACCESS_CODE":secrets.token_urlsafe(),
             "TZ":"Europe/Brussels", "QUICK_SYNC":"true", "AUTO_DELETE":"false",
             "PROXY_AUDIO":"fast", "PROXY_SPEED":"4", "INTEL_PREFERENCE":"vaapi",
-            "MANUAL_SYNC_MINUTES":"120", "SYNC_WINDOWS":"01:00-03:00, 13:15-14:00",
+            "AUTO_SYNC":"false", "SYNC_INTERVAL_MINUTES":"12", "STABLE_CHECKS":"3","FTP_CONNECT_TIMEOUT":"8",
             "RETENTION_DAYS":"30", "FOLDER_LAYOUT":"YYYY/MM/DD",
         }
         pref.OVERRIDES, pref.LOCKS = pref.environment(variables)
@@ -771,7 +942,8 @@ runpy.run_module('worker', run_name='__main__')
         data = self.get().json
         self.assertTrue(data["configured"])
         self.assertEqual(data["locked"], pref.NAMES)
-        self.assertEqual(data["options"]["windows"], [["01:00","03:00"],["13:15","14:00"]])
+        self.assertFalse(data["options"]["automatic"])
+        self.assertEqual(data["options"]["interval"], 12)
         self.assertFalse(data["options"]["cleanup"])
         self.assertEqual(data["options"]["encoder"],"auto")
         self.assertTrue(pref.SECRETS.isdisjoint(data["options"]))
@@ -785,14 +957,14 @@ runpy.run_module('worker', run_name='__main__')
         self.assertEqual(self.post("options", {"days":14}).status_code,204)
         pref.OVERRIDES, pref.LOCKS = pref.environment({"RETENTION_DAYS":"45", "SYNC_WINDOWS":"off"})
         self.assertEqual(lib.options()["days"],45)
-        self.assertEqual(lib.options()["windows"],[])
-        self.assertEqual(self.post("options", {"days":5,"minutes":30}).status_code,409)
-        self.assertEqual(lib.options()["minutes"],60)
-        self.assertEqual(self.post("options", {"minutes":30}).status_code,204)
+        self.assertFalse(lib.options()["automatic"])
+        self.assertEqual(self.post("options", {"days":5,"interval":30}).status_code,409)
+        self.assertEqual(lib.options()["interval"],3)
+        self.assertEqual(self.post("options", {"interval":30}).status_code,204)
         pref.OVERRIDES, pref.LOCKS = pref.environment({})
         self.assertEqual(lib.options()["days"],14)
-        self.assertEqual(lib.options()["minutes"],30)
-        self.assertEqual(lib.options()["windows"],[["01:00","02:00"]])
+        self.assertEqual(lib.options()["interval"],30)
+        self.assertTrue(lib.options()["automatic"])
 
     def test_environment_secrets_from_file(self):
         path = lib.CONFIG / "input"
@@ -814,25 +986,26 @@ runpy.run_module('worker', run_name='__main__')
         for name, value in [("HUMAX_HOST","example.org"), ("HUMAX_PORT","0"), ("TZ","bad/zone"),
                             ("FTP_ACTIVE_IP","127.0.0.1"), ("FTP_ACTIVE_IP","0.0.0.0"),
                             ("WEB_BIND","0.0.0.0"), ("WEB_PORT","80"), ("HUMAX_PIN",""),
-                            ("MANUAL_SYNC_MINUTES","1"), ("RETENTION_DAYS","-2"),
+                            ("SYNC_INTERVAL_MINUTES","0"), ("RETENTION_DAYS","-2"), ("STABLE_CHECKS","11"),
                              ("QUICK_SYNC","yes"), ("AUTO_DELETE","1"),
                              ("PROXY_SPEED","3"), ("PROXY_AUDIO","copy"), ("INTEL_PREFERENCE","cpu"),
-                            ("SYNC_WINDOWS","09:00-11:00,10:30-12:00")]:
+                            ("AUTO_SYNC","yes"), ("FTP_CONNECT_TIMEOUT","0")]:
             with self.assertRaises(ValueError,msg=name):
                 pref.environment({name:value})
 
-    def test_manual_duration_and_ftp(self):
-        target = {"host":"192.168.1.30", "ftpPort":2121, "minutes":90,
+    def test_manual_check_and_ftp(self):
+        target = {"host":"192.168.1.30", "ftpPort":2121, "connectTimeout":8,
                   "activeIp":"192.168.1.20",
                   "pin":str(secrets.randbelow(10000)).zfill(4)}
         self.assertEqual(self.post("options",target).status_code,204)
-        now = server.time.time()
-        with patch.object(server.time,"time",return_value=now), patch.object(server,"launch") as launch:
+        with patch.object(server,"launch") as launch:
             self.assertEqual(self.post("start/sync").status_code,202)
-            launch.assert_called_once_with("Handmatige synchronisatie",now+5400)
+            launch.assert_called_once_with(server.SYNC_TASKS[0])
         with patch.object(humax,"ActiveFTP") as client:
             client.return_value.pwd.return_value=humax.ROOT
             with humax.connect(lib.endpoint()):
+                client.assert_called_once_with(timeout=8)
+                client.return_value.sock.settimeout.assert_called_once_with(20)
                 client.return_value.connect.assert_called_once_with(target["host"],2121)
                 self.assertEqual(client.return_value.active_ip, target["activeIp"])
                 self.assertTrue(client.return_value.login.call_args.args[1] == target["pin"])

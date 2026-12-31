@@ -17,9 +17,9 @@ maakt automatisch een lichte MP4-versie voor de browser.
 
 ## Functies
 
-- Meerdere dagelijkse tijdvakken of handmatig synchroniseren. Met
-  **Synchronisatie stoppen** onderbreek je de overdracht terwijl de
-  webinterface en de videowachtrij blijven draaien.
+- Iedere drie minuten controleren op nieuwe en groeiende opnames. Je kunt
+  het interval wijzigen, direct controleren en de synchronisatie pauzeren.
+  Een uitgeschakelde Humax veroorzaakt geen logboekmeldingen.
 - Compacte opnamelijst met miniaturen, tijd, datum, speelduur en bestandsgrootte.
 - Opnames zoeken, sorteren, filteren, afspelen en vergrendelen.
 - H.264 op 360p met AAC, miniaturen, voortgang en optionele Intel-videoversnelling.
@@ -83,7 +83,8 @@ docker compose up -d
 Open `http://192.168.1.20:8045` met je eigen serveradres. Log in met
 de automatisch aangemaakte code uit `config/toegangscode.txt`. Vul de
 FTP-pincode van de tuner apart in bij **Instellingen → Algemeen**.
-Zet de Humax aan en kies **Nu synchroniseren**.
+Zet de Humax aan. Recorder controleert automatisch zodra alles is ingesteld.
+Met **Nu controleren** vraag je direct één nieuwe meting aan.
 
 **Synology:** gebruik hetzelfde bestand via **Container Manager → Project →
 Maken**. Controleer de [maprechten en extra groepen](INSTALLATIE.md#maprechten-en-extra-groepen):
@@ -189,16 +190,18 @@ Verplaats of hernoem alle bestanden met dezelfde basisnaam samen. Het
 oorspronkelijke Humax-pad blijft in de JSON staan. Bij gelijke namen uit
 verschillende Humax-mappen krijgt de volgende opname een volgnummer.
 **Verwijder je een volledige set lokaal terwijl de opname nog op de Humax
-staat, dan downloadt Recorder haar bij de volgende synchronisatie opnieuw.**
+staat, dan kan Recorder haar na ‘Vernieuw’ en de stabiliteitscontrole opnieuw downloaden.**
 
-Een nieuwe opname verschijnt zodra de download begint. In de opnameregel
+Een nieuwe opname verschijnt bij de eerste FTP-meting. **Wordt opgenomen**
+betekent dat het bestand groeit. Na minstens twee gelijke metingen over
+minimaal 90 seconden begint de download. In de opnameregel
 zie je de download in blauw en de conversie naar 360p in mintgroen, met
 snelheid en geschatte resterende tijd zodra die bekend zijn. Kies **In
 verwerking** om alleen actieve opnames te zien. Terwijl de volgende opname
 binnenkomt, kan Recorder voor de vorige al een miniatuur en een proxy maken.
 Er loopt maximaal één download en één videoconversie tegelijk.
 
-Recorder leest de volledige bibliotheek bij het starten en na een synchronisatie.
+Recorder leest de volledige bibliotheek bij het starten en na een downloadronde.
 Heb je zelf bestanden aangepast? Klik boven de opnames op **Vernieuw** om
 alleen de lokale mappen opnieuw te lezen. Bij deze scans ruimt Recorder ook
 eigen tijdelijke `.humax-part`-bestanden van afgebroken downloads op.
@@ -223,10 +226,12 @@ of de standaard. Een gewone herstart leest geen gewijzigd Compose-bestand.
 | `HUMAX_PORT` | `21` | FTP-controlepoort, 1–65535. |
 | `FTP_ACTIVE_IP` | Leeg | Bridge: LAN-IPv4-adres van de Docker-server dat de Humax kan bereiken. Hostnetwerk: leeg voor automatische adreskeuze. |
 | `HUMAX_PIN` / `HUMAX_PIN_FILE` | Niet ingesteld | Vier cijfers of het pad naar een bestand met de pincode. |
-| `TZ` | `Europe/Amsterdam` | IANA-tijdzone voor planning en logboek, bijvoorbeeld `Europe/Brussels`. |
-| `SYNC_WINDOWS` | `01:00-02:00` | Maximaal 24 niet-overlappende tijdvakken binnen één dag, gescheiden door komma’s. `off` schakelt de planning uit. |
+| `TZ` | `Europe/Amsterdam` | IANA-tijdzone voor opnames en logboek, bijvoorbeeld `Europe/Brussels`. |
+| `AUTO_SYNC` | `true` | `true`: automatisch controleren. `false`: alleen handmatige metingen. |
+| `SYNC_INTERVAL_MINUTES` | `3` | Minuten tussen automatische FTP-controles, 1–1440. |
+| `FTP_CONNECT_TIMEOUT` | `5` | Seconden voor de eerste FTP-verbinding, 1–60. Daarna geldt 20 seconden per netwerkoperatie. |
+| `STABLE_CHECKS` | `2` | Aantal opeenvolgende gelijke metingen, 2–10. De eerste en de laatste liggen minstens 90 seconden uit elkaar. |
 | `FOLDER_LAYOUT` | `YYYY-MM-DD` | [Mapstructuur voor nieuwe downloads](#mapstructuur-en-bijbestanden): `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY-MM`, `flat` of `legacy`. |
-| `MANUAL_SYNC_MINUTES` | `60` | Maximale duur van een handmatige synchronisatie, 2–1440 minuten. |
 | `AUTO_DELETE` | `false` | `true` of `false`. Verwijder lokale, onvergrendelde opnames nadat de bron lang genoeg ontbreekt en twee controles dat bevestigen. |
 | `RETENTION_DAYS` | `7` | Bewaartermijn na de eerste bevestigde afwezigheid, 1–3650 dagen van 24 uur. |
 | `QUICK_SYNC` | `false` | `false`: CPU; `true`: Intel met CPU-terugval; `required`: volledige hardwareversnelling verplicht. Voor Intel is de [apparaatkoppeling](#intel-quick-sync) nodig. |
@@ -238,18 +243,25 @@ of de standaard. Een gewone herstart leest geen gewijzigd Compose-bestand.
 | `WEB_ACCESS_CODE` / `WEB_ACCESS_CODE_FILE` | Automatisch gegenereerd | Toegangscode van 24–128 afdrukbare ASCII-tekens zonder spaties, of een bestandspad in de container. |
 
 Het standaardvoorbeeld zet drie velden vast: `HUMAX_HOST`, `FTP_ACTIVE_IP` en `TZ`.
-Wil je bijvoorbeeld het tijdschema, de bewaartermijn en de encoder ook
+Wil je bijvoorbeeld het controle-interval, de bewaartermijn en de encoder ook
 centraal beheren? Voeg dit toe onder het bestaande `environment:`:
 
 ```yml
-      SYNC_WINDOWS: "01:00-02:00,13:30-14:15"
-      MANUAL_SYNC_MINUTES: "90"
+      AUTO_SYNC: "true"
+      SYNC_INTERVAL_MINUTES: "3"
       AUTO_DELETE: "false"
       RETENTION_DAYS: "14"
       QUICK_SYNC: "true"
 ```
 
-In de webinterface staan de FTP-, plannings- en opruimopties onder
+**Upgrade vanaf bèta 7 of eerder:** een expliciet opgeslagen oud tijdschema
+(ook een lege lijst) laat automatisch controleren uit tot je het aanzet.
+Vervang `SYNC_WINDOWS` in Compose door `AUTO_SYNC` of verwijder die oude
+variabele om het veld vrij te geven. `MANUAL_SYNC_MINUTES` vervalt.
+Zonder expliciet schema geldt de nieuwe standaard. Zie
+[synchronisatie en pauzeren](INSTALLATIE.md#synchronisatie-en-pauzeren).
+
+In de webinterface staan de FTP-, synchronisatie- en opruimopties onder
 **Algemeen**, de encoder onder **Videoconversie**, en het luisteradres,
 de poort en de toegangscode onder **Webserver**. Na een wijziging van
 het luisteradres of de poort via de webinterface moet je de container

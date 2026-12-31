@@ -1,4 +1,4 @@
-"""Webinterface, dagplanning en wachtrij. Start één instantie per catalogus."""
+"""Webinterface, FTP-controles en wachtrij. Start één instantie per catalogus."""
 from datetime import datetime, timedelta
 from ipaddress import IPv4Address
 import json
@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import secrets
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -22,6 +21,7 @@ import humax
 import sidecar as sc
 import library as lib
 import media
+import monitor
 import preferences as pref
 import remnants
 
@@ -38,7 +38,8 @@ activity = None
 sync_guard = threading.Lock()
 sync_process = None
 download = None
-SYNC_TASKS = ("Handmatige synchronisatie", "Geplande synchronisatie")
+watch = monitor.Monitor()
+SYNC_TASKS = ("Handmatige controle", "Automatische controle")
 STOPPING = "Synchronisatie stoppen"
 
 
@@ -144,6 +145,7 @@ def overview():
     running = app.config.get("LISTENER", pref.listener(opts))
     task = activity
     return jsonify(items=items, activity=task, can_stop=task in SYNC_TASKS, stopping=task == STOPPING,
+                   tuner=watch.status(opts["automatic"] and lib.configured(opts), lib.get("paused", False)),
                    configured=lib.configured(opts),
                    options=opts, sources=sources, locked=pref.LOCKS, pin_set=pin_set,
                    restart=running != pref.listener(opts),
@@ -196,7 +198,9 @@ def save_private(name, content):
 
 @app.post("/api/options")
 def settings():
-    body = changes({"host", "ftpPort", "pin", "activeIp", "minutes", "timezone", "windows", "days", "cleanup",
+    global watch
+    body = changes({"host", "ftpPort", "pin", "activeIp", "interval", "automatic", "connectTimeout",
+                    "stableChecks", "timezone", "days", "cleanup",
                     "bind", "port", "layout"})
     if not busy.acquire(False):
         return "Wacht tot de huidige taak klaar is.", 409
@@ -221,6 +225,8 @@ def settings():
             save_private("ftp.json", json.dumps(["HumaxFTP", pin]))
         lib.refresh_pin()
         lib.put("options", stored | body)
+        if pin or body.keys() & {"host", "ftpPort", "activeIp", "interval", "automatic", "connectTimeout", "stableChecks"}:
+            watch = monitor.Monitor()
         if "timezone" in body:
             pref.apply_timezone(opts["timezone"])
     finally:
@@ -345,13 +351,14 @@ def worker_line(line):
             download = None
         return
     if not line.startswith(lib.DOWNLOADED):
-        lib.log(line.strip())
+        # Routinemeldingen van de FTP-worker horen niet in het permanente logboek.
         return
     try:
         message = json.loads(line[len(lib.DOWNLOADED):])
         if not isinstance(message, list) or len(message) != 2 or not all(isinstance(s, str) for s in message):
             raise ValueError("Ongeldige melding")
         lib.downloaded(*message)
+        watch.published(message[1])
     except (OSError, ValueError, RuntimeError):
         lib.log("Opname bij de eindscan opnieuw controleren.", "Systeem")
         return
@@ -361,7 +368,51 @@ def worker_line(line):
     lib.log(f"Opname gedownload: {message[0]}")
 
 
-def execute(kind, end):
+def check_tuner():
+    global activity, sync_process, download
+    if activity == STOPPING or lib.get("paused"):
+        return
+    opts = lib.options()
+    queue = watch.check(opts, lambda: activity == STOPPING)
+    if not queue or activity == STOPPING:
+        return
+    # Eén FTP-sessie tegelijk. Als een controle tijdens de download valt,
+    # geeft de worker de verbinding na de lopende set weer vrij.
+    payload = json.dumps({"queue": queue, "next": watch.due if opts["automatic"] else None})
+    cmd = [sys.executable, "-u", str(Path(__file__).with_name("worker.py"))]
+    with sync_guard:
+        if activity == STOPPING or lib.get("paused"):
+            return
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+        sync_process = proc
+    attempted = False
+    with proc:
+        try:
+            proc.stdin.write(payload)
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        for line in proc.stdout:
+            worker_line(line)
+            attempted |= download is not None
+    with sync_guard:
+        sync_process = None
+        download = None
+        stopped = activity == STOPPING
+        activity = "Downloads afronden"
+    if stopped or proc.returncode:
+        watch.reset_samples()
+        if not stopped and proc.returncode == 3:
+            watch.message = "Opname gewijzigd tijdens de download. Bij de volgende controle opnieuw meten."
+        elif not stopped:
+            watch.message = "Overdracht mislukt. Controleer FTP, vrije ruimte en bestandsrechten."
+    if attempted:
+        lib.index()
+        video_wakeup.set()
+
+
+def execute(kind):
     global activity, sync_process, download
     try:
         if kind == "Bibliotheek scannen":
@@ -378,28 +429,13 @@ def execute(kind, end):
         if kind == "Prestatietest":
             lib.put("benchmark", media.benchmark())
             return
-        lib.log(f"{kind} gestart tot {datetime.fromtimestamp(end):%H:%M}.")
-        cmd = [sys.executable, "-u", str(Path(__file__).with_name("worker.py")), str(end)]
-        with sync_guard:
-            proc = None if activity == STOPPING else subprocess.Popen(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            sync_process = proc
-        if proc is not None:
-            with proc:
-                for line in proc.stdout:
-                    worker_line(line)
-        with sync_guard:
-            sync_process = None
-            download = None
-            stopped = activity == STOPPING and (proc is None or proc.returncode in (2, -signal.SIGTERM))
-            activity = "Synchronisatie afronden"
-        lib.index()
-        video_wakeup.set()
-        if stopped:
-            lib.log("Synchronisatie gestopt op verzoek. Voltooide downloads blijven bewaard.")
-        else:
-            lib.log("Synchronisatie afgerond." if not proc.returncode else "Synchronisatie niet volledig.")
+        check_tuner()
     except Exception as exc:
+        if kind in SYNC_TASKS:
+            watch.reset_samples()
+            watch.message = "Controle onderbroken. Controleer de instellingen en maprechten."
+            watch.due = time.monotonic() + lib.options()["interval"] * 60
+            return
         if kind == "Prestatietest":
             lib.put("benchmark", {"error": "Test onderbroken. Controleer het logboek en /tmp."})
         lib.log("Taak afgebroken: " + type(exc).__name__, "Systeem")
@@ -407,36 +443,60 @@ def execute(kind, end):
         if kind == "Prestatietest":
             video_guard.release()
         with sync_guard:
+            if kind in SYNC_TASKS and (activity == STOPPING or lib.get("paused")):
+                watch.reset_samples()
             sync_process = None
             download = None
             activity = None
         busy.release()
 
 
-def launch(kind, end=None):
+def launch(kind):
     global activity
     if not busy.acquire(False):
         return False
     if kind == "Prestatietest" and not video_guard.acquire(False):
         busy.release()
         return False
-    activity = kind
-    threading.Thread(target=execute, args=(kind, end), daemon=True).start()
+    with sync_guard:
+        if kind in SYNC_TASKS and (lib.get("paused") or
+                                  (kind == SYNC_TASKS[1] and not lib.options()["automatic"])):
+            busy.release()
+            return False
+        activity = kind
+    threading.Thread(target=execute, args=(kind,), daemon=True).start()
     return True
 
 
 @app.post("/api/stop")
+@app.post("/api/pause")
 def stop_sync():
     global activity
     with sync_guard:
-        if activity == STOPPING:
+        if request.path == "/api/pause":
+            lib.put("paused", True)
+            if activity not in SYNC_TASKS:
+                return "", 204
+        elif activity == STOPPING:
             return "", 202
-        if activity not in SYNC_TASKS or (sync_process is not None and sync_process.poll() is not None):
+        elif activity not in SYNC_TASKS or (sync_process is not None and sync_process.poll() is not None):
             abort(409, "Er loopt geen synchronisatie meer.")
         if sync_process is not None:
             sync_process.terminate()
         activity = STOPPING
     return "", 202
+
+
+@app.post("/api/resume")
+def resume_sync():
+    global watch
+    with sync_guard:
+        if activity in SYNC_TASKS or activity == STOPPING:
+            abort(409, "Wacht tot de controle is gestopt.")
+        if lib.get("paused"):
+            lib.put("paused", False)
+            watch = monitor.Monitor()
+    return "", 204
 
 
 @app.post("/api/start/<kind>")
@@ -448,22 +508,17 @@ def manual(kind):
     opts = lib.options()
     if kind == "sync" and not lib.configured(opts):
         return "Stel eerst het Humax-adres en de FTP-pincode in.", 400
-    if not launch(tasks[kind], time.time() + opts["minutes"] * 60):
+    if kind == "sync" and lib.get("paused"):
+        return "Hervat eerst de synchronisatie.", 409
+    if not launch(tasks[kind]):
         return "Er loopt al een taak of conversie.", 409
     return "", 202
 
 
 def schedule(now):
     opts = lib.options()
-    if not lib.configured(opts):
-        return
-    for start, stop in opts["windows"]:
-        if start <= now.strftime("%H:%M") < stop:
-            key = f"{now.date()} {start}"
-            end = datetime.fromisoformat(f"{now.date()}T{stop}").timestamp()
-            if (lib.get("last") != key and end - now.timestamp() > 90
-                    and launch(SYNC_TASKS[1], end)):
-                lib.put("last", key)
+    if opts["automatic"] and lib.configured(opts) and not lib.get("paused") and now >= watch.due:
+        launch(SYNC_TASKS[1])
 
 
 def loop(video=False):
@@ -475,13 +530,13 @@ def loop(video=False):
                     if media.process_next():
                         continue
             else:
-                schedule(datetime.now())
+                schedule(time.monotonic())
         except Exception as exc:
             print("Achtergrondtaak:", type(exc).__name__, flush=True)
         if video:
             video_wakeup.wait(10)
         else:
-            time.sleep(10)
+            time.sleep(1)
 
 
 if __name__ == "__main__":

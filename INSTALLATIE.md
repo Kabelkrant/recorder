@@ -116,7 +116,7 @@ meerdere netwerken de koppelingen tot het LAN-adres, bijvoorbeeld
 `"192.168.1.20:8045:8045"` en `"192.168.1.20:51000-51003:51000-51003"`.
 
 Zie de [volledige lijst met variabelen](README.md#instellingen) voor
-planning, toegang, FTP-poort, bewaartermijn en video. Expliciete variabelen
+controle-interval, toegang, FTP-poort, bewaartermijn en video. Expliciete variabelen
 hebben voorrang. Laat een variabele weg als je het veld in de webinterface
 wilt wijzigen. Laat bij bridge `FTP_ACTIVE_IP` bij de eerste start ingesteld:
 `WEB_BIND=auto` gebruikt dit als signaal om in de container op alle
@@ -265,12 +265,10 @@ Recorder en controleer de rechten na het opslaan nogmaals.
    maakt korte H.264-testvideo's via Quick Sync en CPU en vraagt de FTP-lijst
    op. Kies **Rapport kopiëren** om de resultaten te delen. Het rapport bevat
    geen opnamenamen, inloggegevens of bestandsinhoud.
-3. Kies **Nu synchroniseren** en volg **Logboek**. Deze opdracht loopt
-   standaard maximaal één uur vanaf het starten (`MANUAL_SYNC_MINUTES`), ook buiten de planning. Na de twee
-   inventarisaties (90 seconden ertussen) worden de nieuwste opnames eerst
-   gekopieerd. Tijdens de download zie je al een regel voor de nieuwe opname.
-   Na controle van de overdracht kun je de opname openen. Na afloop controleert
-   Recorder de hele bibliotheek, ook bij een onderbroken synchronisatie.
+3. Kijk boven **Opnames** wanneer Recorder de Humax voor het laatst heeft
+   gecontroleerd. De eerste meting gebeurt automatisch zodra adres en pincode
+   bekend zijn. Na twee gelijke metingen kopieert Recorder de nieuwste stabiele
+   opnames eerst. Elke opname verschijnt al bij de eerste meting.
 4. Terwijl de volgende opname wordt gedownload, kan Recorder al een miniatuur
    maken en daarna de 360p-video converteren. De videowachtrij verwerkt één
    opname tegelijk. Lukt het niet om een beeld uit de `.ts` te halen, dan
@@ -283,12 +281,9 @@ Recorder en controleer de rechten na het opslaan nogmaals.
    audiostream wordt indien aanwezig gekopieerd of omgezet naar AAC. Extra geluidssporen
    en ondertiteling blijven alleen in het origineel. Bij een conversiefout
    kun je opnieuw proberen via de opname.
-5. Controleer onder **Instellingen** de dagelijkse tijdvakken. Standaard is
-   dat 01:00–02:00 in de ingestelde tijdzone. Kies niet-overlappende tijdvakken
-   binnen één dag, met ruim voldoende tijd voor de overdracht. Een opname
-   moet in één tijdvak passen. Zonder tijdvakken blijft handmatig starten
-   mogelijk. De planner wekt de tuner zelf niet. De videowachtrij loopt ook
-   buiten deze tijdvakken door.
+5. Kies onder **Instellingen → Algemeen → Synchronisatie** het interval
+   (standaard drie minuten). Als de tuner uit staat probeert Recorder het
+   na dat interval opnieuw. Lokale videoconversies gaan gewoon door.
 6. Stel onder **Instellingen → Videoconversie** de gewenste stand in.
    De aparte videotest heeft geen FTP-verbinding nodig. De stand geldt
    vanaf de volgende conversie. Stop eerst een eventuele synchronisatie
@@ -298,8 +293,8 @@ Recorder en controleer de rechten na het opslaan nogmaals.
 ### Voortgang per opname
 
 Boven de lijst staan de aantallen actieve downloads, conversies en wachtende
-opnames, plus de laatst gemeten vrije ruimte. Kies **In verwerking** om alleen
-actieve downloads en conversies te zien. Met **Proxy bezig of in wachtrij**
+opnames, plus de laatst gemeten vrije ruimte. Kies **In verwerking** voor
+groeiende opnames, lopende metingen, downloads en conversies. Met **Proxy bezig of in wachtrij**
 zie je ook welke opnames nog op een proxy wachten.
 
 **Downloaden** (blauw) toont hoeveel van de benodigde bestanden voor die
@@ -369,17 +364,33 @@ Het logboek toont ook de CPU-tijd van de geslaagde FFmpeg-poging bij echte
 opnames. De afzonderlijke gemiddelde conversiesnelheid omvat ook eventuele
 eerdere pogingen en het maken van de miniatuur.
 
-### Synchronisatie stoppen
+### Synchronisatie en pauzeren
 
-Tijdens een handmatige of geplande synchronisatie verandert **Nu synchroniseren**
-in **Synchronisatie stoppen**. Bevestig de vraag en wacht tot de knop weer
-**Nu synchroniseren** toont. In het logboek zie je hoe de ronde is geëindigd.
-Je kunt ook tijdens de wachttijd tussen de inventarisaties stoppen.
+**Nu controleren** haalt één FTP-lijst op. Bij de eerste meting staat
+**Stabiliteit controleren** naast nieuwe opnames. Groeit de `.ts`, dan zie
+je **Wordt opgenomen**. Elke wijziging in omvang, tijd of bijbestanden
+laat de telling voor die opname opnieuw beginnen. Bij een interval van
+één minuut zijn minstens drie automatische metingen nodig om de minimale
+90 seconden te halen. Bij alleen handmatig gebruik herhaal je de controle
+zelf. Recorder controleert de bron opnieuw na de overdracht.
+
+Recorder gebruikt één FTP-verbinding tegelijk. Als het volgende interval
+verstrijkt tijdens een download, volgt de controle na de lopende opname
+en haar bijbestanden. Een offline tuner, lege of mislukte inventarisatie
+onderbreekt de reeks. De metingen staan alleen in het geheugen. Een
+herstart of hervatting begint met een nieuwe meting. De actuele status
+en eventuele FTP-fout staan boven de opnames. Het logboek vermeldt
+voltooide downloads, geen controlepogingen of herhaalde verbindingsfouten.
+
+**Synchronisatie stoppen** beëindigt alleen de lopende ronde. Met
+**Synchronisatie pauzeren** stop je ook toekomstige controles, tot je
+**Synchronisatie hervatten** kiest. De pauze blijft na een herstart gelden.
+Wil je alleen handmatig meten, zet dan **Automatisch controleren** uit.
 
 Recorder bewaart voltooide downloads en laat de videowachtrij doorlopen.
 Het bestand dat nog werd overgedragen begint bij een volgende synchronisatie
 opnieuw, als het nog op de Humax staat. Een lokale schrijf- of opruimactie
-die al begonnen is mag eerst afronden. De planning blijft ingesteld.
+die al begonnen is mag eerst afronden. Het ingestelde interval blijft bewaard.
 
 ## 5. Bewaren en herstellen
 
@@ -395,7 +406,7 @@ onder `environment:`. Bestaande opnames blijven staan.
   als je via een ander bestandssysteem kopieert. Bewerk geen bestanden
   tijdens synchronisatie of conversie.
 - Recorder herkent ook lokale `.ts`-bestanden. Bij het starten en na elke
-  synchronisatie bouwt Recorder de bibliotheek in het geheugen op. Ook na een
+  downloadronde bouwt Recorder de bibliotheek in het geheugen op. Ook na een
   onderbroken synchronisatie verschijnen de voltooide downloads. Klik na
   handmatige wijzigingen boven de opnames op **Vernieuw**. Dit leest de
   lokale bestanden zonder de tuner te benaderen. Verborgen mappen en NAS-systeemmappen die
@@ -412,10 +423,10 @@ onder `environment:`. Bestaande opnames blijven staan.
 
 ### Achtergebleven tijdelijke downloads
 
-Bij stoppen, een verbroken verbinding of het bereiken van de eindtijd
+Bij stoppen of een verbroken verbinding
 verwijdert Recorder de tijdelijke download. Na een stroomstoring of een
 geforceerde containerstop kan die nog op schijf staan. Bij het opstarten,
-na een synchronisatie en bij **Vernieuw** controleert Recorder de mappen
+na een downloadronde en bij **Vernieuw** controleert Recorder de mappen
 tijdens de gewone scan. Dit werkt ook voor restanten uit bèta 3.
 
 Recorder reserveert de namen `.recorder-xxxxxxxx.humax-part`, met acht
@@ -458,7 +469,7 @@ Automatisch verwijderen staat standaard **uit**. Vergrendel eerst de
 opnames die je wilt bewaren. Schakel daarna desgewenst automatisch verwijderen
 in. De termijn begint bij de eerste bevestigde afwezigheid, ook wanneer
 opruimen nog uitstaat. De app verwijdert alleen bij een volgende geslaagde
-synchronisatie, na de ingestelde bewaartermijn (standaard 168 uur), met twee gelijke inventarisaties
+synchronisatie, na de ingestelde bewaartermijn (standaard 168 uur), met minstens twee gelijke inventarisaties
 waarin nog andere opnames voorkomen. Een lege lijst, FTP-fout of ongelijke
 metingen leiden niet tot opruimen. Als je de allerlaatste opname op de
 Humax wist, blijft die lokale kopie dus staan tot er weer een betrouwbare
@@ -491,6 +502,14 @@ opnamedatabase meer nodig. Herstel `config` en `data` samen uit je back-up.
 Ga je terug naar bèta 4 of ouder? Kies vóór de terugkeer **Alleen CPU** of
 **Intel met CPU-terugval** en verwijder een eventuele `QUICK_SYNC: "required"`
 uit Compose. Eerdere versies kennen de stand **Hardware verplicht** niet.
+
+**Van bèta 7 of eerder:** de tijdvakken vervallen. Zonder eigen tijdschema
+start de automatische controle standaard elke drie minuten. Had je lokaal
+tijden opgeslagen of de lijst leeggemaakt, zet **Automatisch controleren**
+dan zelf aan. Een nog ingestelde `SYNC_WINDOWS` zet die optie uit en
+vergrendelt haar, tenzij je expliciet `AUTO_SYNC` opgeeft. Verwijder
+`SYNC_WINDOWS` en `MANUAL_SYNC_MINUTES` uit Compose. Controleer na de
+upgrade ook de [nieuwe opties](README.md#instellingen).
 
 Plan een update buiten de synchronisatie en videoconversie. Lees de
 release-opmerkingen. Bewaar je eigen paden en netwerkinstellingen. Bij
