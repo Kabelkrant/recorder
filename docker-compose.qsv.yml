@@ -9,7 +9,6 @@ services:
       HUMAX_HOST: "192.168.1.50"  # IP van de Humax
       WEB_BIND: "192.168.1.20"    # LAN-IP van de Docker-server of NAS
       WEB_PORT: "8045"            # Webinterface (HTTP)
-      SYNC_INTERVAL_MINUTES: "3"  # Minuten tussen FTP-controles
       TZ: "Europe/Amsterdam"
 
     volumes:

@@ -43,8 +43,7 @@ Stel de dienst niet rechtstreeks bloot aan internet.
 2. Sla het voorbeeld hieronder op als `docker-compose.yml` in de projectmap.
    Voor [Intel Quick Sync](#intel-quick-sync) voeg je één blok toe.
 3. Pas de IP-adressen aan: `HUMAX_HOST` voor de Humax en `WEB_BIND`
-   voor de Docker-server of NAS. Kies een vrije `WEB_PORT` en stel met
-   `SYNC_INTERVAL_MINUTES` het controle-interval in minuten in.
+   voor de Docker-server of NAS. Kies een vrije `WEB_PORT`.
 
 [Download het CPU-voorbeeld](https://raw.githubusercontent.com/Kabelkrant/recorder/main/docker-compose.yml)
 
@@ -60,7 +59,6 @@ services:
       HUMAX_HOST: "192.168.1.50"  # IP van de Humax
       WEB_BIND: "192.168.1.20"    # LAN-IP van de Docker-server of NAS
       WEB_PORT: "8045"            # Webinterface (HTTP)
-      SYNC_INTERVAL_MINUTES: "3"  # Minuten tussen FTP-controles
       TZ: "Europe/Amsterdam"
 
     volumes:
@@ -238,10 +236,10 @@ of de standaard. Een gewone herstart leest geen gewijzigd Compose-bestand.
 | `WEB_PORT` | `8045` | Vrije HTTP-poort op de server, 1024–65535 behalve 51000–51003. |
 | `WEB_ACCESS_CODE` / `WEB_ACCESS_CODE_FILE` | Automatisch gegenereerd | Toegangscode van 24–128 afdrukbare ASCII-tekens zonder spaties, of een bestandspad in de container. |
 
-Beide voorbeelden zetten vijf velden vast: `HUMAX_HOST`, `WEB_BIND`,
-`WEB_PORT`, `SYNC_INTERVAL_MINUTES` en `TZ`. Wil je het interval via de
-webinterface wijzigen? Verwijder dan `SYNC_INTERVAL_MINUTES` uit Compose
-en maak de container opnieuw aan.
+Beide voorbeelden zetten vier velden vast: `HUMAX_HOST`, `WEB_BIND`,
+`WEB_PORT` en `TZ`. Onder **Instellingen → Algemeen → Synchronisatie**
+kun je automatisch controleren aan- of uitzetten en het interval aanpassen
+(standaard drie minuten).
 
 Wil je bijvoorbeeld automatisch controleren, de bewaartermijn en de encoder ook
 centraal beheren? Voeg dit toe onder het bestaande `environment:`:

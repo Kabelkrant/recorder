@@ -390,7 +390,7 @@ class ContainerTests(unittest.TestCase):
         self.assertEqual(base + "\n" + devices, (project / "docker-compose.qsv.yml").read_text())
         self.assertIn("image: ghcr.io/kabelkrant/recorder:latest\n", base)
         self.assertIn("    network_mode: host\n", base)
-        self.assertIn('      SYNC_INTERVAL_MINUTES: "3"', base)
+        self.assertNotIn("SYNC_INTERVAL_MINUTES", base)
         self.assertIn('      WEB_BIND: "192.168.1.20"', base)
         self.assertNotIn("ports:", base)
         self.assertNotIn("FTP_ACTIVE_IP", base)

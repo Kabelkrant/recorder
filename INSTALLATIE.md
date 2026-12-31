@@ -101,7 +101,6 @@ Dit zijn de relevante regels onder `services.recorder`:
       HUMAX_HOST: "192.168.1.50"  # IP van de Humax
       WEB_BIND: "192.168.1.20"    # LAN-IP van de Docker-server of NAS
       WEB_PORT: "8045"            # Webinterface (HTTP)
-      SYNC_INTERVAL_MINUTES: "3"  # Minuten tussen FTP-controles
       TZ: "Europe/Amsterdam"
 ```
 
@@ -115,10 +114,11 @@ geen `ports:` of `networks:` bij deze service.
 - **Actieve FTP:** Recorder geeft automatisch het lokale adres van de
   verbinding met de Humax door. De tuner moet dat adres op TCP 51000–51003
   kunnen bereiken. Het luisteradres voor HTTP staat hier los van.
-- **Controle-interval:** `SYNC_INTERVAL_MINUTES` accepteert 1–1440 minuten.
-  De voorbeelden zetten het interval vast op drie minuten. Verwijder die
-  regel en maak de container opnieuw aan om het interval te beheren via
-  **Instellingen → Algemeen → Synchronisatie**. Zie de
+- **Automatische controle:** onder **Instellingen → Algemeen → Synchronisatie**
+  kun je automatisch controleren aan- of uitzetten en het interval kiezen
+  (1–1440 minuten, standaard drie). Staat `SYNC_INTERVAL_MINUTES` nog in
+  je Compose-bestand? Verwijder die regel en maak de container opnieuw aan
+  om het interval in de webinterface te kunnen wijzigen. Zie de
   [volledige lijst met variabelen](README.md#instellingen).
 
 ### Overstappen naar hostmodus

@@ -120,5 +120,5 @@ jobs:
           if [[ "$CHANNEL" == beta ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
             --title "Recorder $VERSION" --generate-notes \
-            --notes "Linux amd64 en arm64 · $IMAGE:$VERSION · kanaal $CHANNEL. Alleen hostnetwerk. Kies het Compose-bestand voor CPU of Intel (qsv). Met pinned zet je de versie vast. Pas HUMAX_HOST en WEB_BIND aan. SYNC_INTERVAL_MINUTES staat op 3. Zie INSTALLATIE.md voor de overstap." \
+            --notes "Linux amd64 en arm64 · $IMAGE:$VERSION · kanaal $CHANNEL. Alleen hostnetwerk. Kies het Compose-bestand voor CPU of Intel (qsv). Met pinned zet je de versie vast. Pas HUMAX_HOST en WEB_BIND aan. Het controle-interval stel je in via de webinterface. Zie INSTALLATIE.md voor de overstap." \
             docker-compose*.yml INSTALLATIE.md
