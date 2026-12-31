@@ -37,8 +37,17 @@ def preview_part(number, key, name):
         try:
             return stream.read(name)
         except FileNotFoundError:
-            pass
-    return preview.handoff(number, key, name)
+            # Dezelfde URL blijft geldig wanneer lib.finish de proxy verplaatst.
+            # Wacht bij die ene overgang ook op het bijwerken van de JSON.
+            with sc.locked(lib.DATA):
+                source, meta = lib.current(number)
+    else:
+        source, meta = lib.current(number)
+    if meta["proxy"] != "klaar" or sc.hls_key(meta) != key:
+        raise KeyError(number)
+    stamp = meta["local"][".mp4"]
+    listing = preview.restore(meta["hls"]["index"], stamp[0])
+    return listing.read(source.with_suffix(".mp4"), name, stamp=stamp)
 
 
 def details(number, proxy):
@@ -139,7 +148,6 @@ def make_proxy(row, source, movie, paths, info, progress, options):
             except FF_ERRORS as exc:
                 stream, progress.preview = progress.preview, None
                 if stream:
-                    stream.video.unlink(missing_ok=True)
                     stream.index.unlink(missing_ok=True)
                 movie.unlink(missing_ok=True)
                 if audio == "copy" and isinstance(exc, (subprocess.CalledProcessError, ValueError)):
@@ -159,7 +167,7 @@ def convert(row):
         _convert(row)
     finally:
         _progress = None
-        # Pas meten als de tijdelijke video en afspeellijst zijn opgeruimd.
+        # Pas meten als de werkmap is opgeruimd.
         lib.measure_free()
 
 
@@ -212,10 +220,11 @@ def _convert(row):
         if not poster:
             thumbnail(movie, thumb, duration)
             outputs[".jpg"] = thumb
+        hls = None
+        if not reuse and job.preview:
+            hls = {"key": job.preview.key, "index": job.preview.playlist.index}
         if lib.finish(row, outputs, codec, duration, pipeline=route, original_info=info.get("technical"),
-                      proxy_info=None if reuse else job.proxy_info):
-            if not reuse and job.preview:
-                job.preview.finish(row["id"], on_close=lib.measure_free)
+                      proxy_info=None if reuse else job.proxy_info, hls=hls):
             lib.log(f"360p gereed via {LABELS.get(route, codec)}{stats}: {row['title']}", "Video")
 
 

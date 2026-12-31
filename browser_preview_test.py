@@ -91,6 +91,8 @@ if __name__ == "__main__":
             conversion = pool.submit(media.process_next)
             try:
                 page, paused, errors = check(browser,test)
+                for viewer in (page, paused):
+                    viewer.evaluate("window.initialSource = video.currentSrc; window.initialPlayer = playback.hls")
                 position = paused.evaluate("video.currentTime")
                 page.locator("#seek").press("End")
                 wait(page, "playback.waiting && video.currentTime>playback.available-0.5")
@@ -98,13 +100,26 @@ if __name__ == "__main__":
                 release.set()
                 wait(page, f"video.currentTime>{before}+0.3")
                 assert conversion.result(timeout=30)
-                wait(page, "video.currentSrc.endsWith('/play') && video.readyState>=2 && !video.paused")
+                wait(page, "playback.complete && playback.finalLength>17 && video.readyState>=2 && !video.paused")
                 assert page.evaluate("video.currentTime") >= before
-                wait(paused, "video.currentSrc.endsWith('/play') && video.readyState>=2 && !video.seeking")
+                wait(paused, "playback.complete && playback.finalLength>17 && video.readyState>=2 && !video.seeking")
                 assert paused.evaluate("video.paused")
                 assert abs(paused.evaluate("video.currentTime")-position)<0.2
-                expect(page.locator("#mp4")).to_be_visible()
-                expect(page.locator("#transport")).to_be_hidden()
+                for viewer in (page, paused):
+                    assert viewer.evaluate("video.currentSrc===initialSource && playback.hls===initialPlayer")
+                    expect(viewer.locator("#mp4")).to_be_visible()
+                    expect(viewer.locator("#transport")).to_be_visible()
+                    assert viewer.evaluate("parseFloat($('seek').style.getPropertyValue('--available'))===100")
+                page.click("#close")
+                wait(page, "playback===null")
+                lib.index(startup=True)
+                page.reload()
+                page.click(".open-recording")
+                wait(page, "playback.complete && playback.finalLength>17 && video.currentTime>0.2")
+                assert page.evaluate("video.currentTime<3")
+                page.locator("#seek").press("End")
+                wait(page, "video.ended")
+                expect(page.locator("#available")).to_be_empty()
                 assert not errors, errors
             finally:
                 release.set()

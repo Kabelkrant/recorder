@@ -2,7 +2,7 @@
 
 Nederlandstalige videobibliotheek voor de **Humax iHDR-5200C**. Recorder
 kopieert opnames via actieve FTP naar je NAS, ordent ze op opnamedatum en
-maakt automatisch een lichte MP4-versie voor de browser.
+maakt automatisch een lichte 360p-versie voor de browser.
 
 **Bèta · Linux amd64 en arm64 · Docker Compose · Lokale HTTP-interface**
 
@@ -168,9 +168,9 @@ data/2026-12-30/
   Journaal_20261230_2000.hmt    Humax-metadata, indien aanwezig
   Journaal_20261230_2000.nts    Humax-index, indien aanwezig
   Journaal_20261230_2000.thm    Humax-miniatuur, indien aanwezig
-  Journaal_20261230_2000.mp4    360p-video
+  Journaal_20261230_2000.mp4    360p-video (nieuwe proxy’s: gefragmenteerde MP4)
   Journaal_20261230_2000.jpg    Miniatuur voor de webinterface
-  Journaal_20261230_2000.json   Programma, media-analyse, bron, slot en conversiestatus
+  Journaal_20261230_2000.json   Programma, media-analyse, bron, slot, conversiestatus en HLS-index
 ```
 
 Kies **Instellingen → Algemeen → Opslag → Mapstructuur** of stel
@@ -199,13 +199,19 @@ zie je de download in blauw en de conversie naar 360p in mintgroen, met
 snelheid en geschatte resterende tijd zodra die bekend zijn. Kies **In
 verwerking** om alleen actieve opnames te zien. Terwijl de volgende opname
 binnenkomt, kan Recorder voor de vorige al een miniatuur en een proxy maken.
-Er loopt maximaal één download en één videoconversie tegelijk.
+Er loopt maximaal één download vanaf de Humax en één videoconversie tegelijk.
 
 Zodra de download klaar is en de eerste twee videofragmenten beschikbaar
 zijn, verschijnt een mintgroen afspeelsymbool. De afspeelbalk toont hoeveel
-je al hebt bekeken en hoe ver je kunt doorspoelen. Na de conversie neemt
-de gewone MP4 het over. Houd tijdens het afronden tijdelijk ruimte vrij
-voor twee versies van de 360p-video naast het origineel.
+je al hebt bekeken en hoe ver je kunt doorspoelen. De speler blijft na
+de conversie dezelfde HLS-stream gebruiken. Alle fragmenten staan in één
+`.mp4`, met de index in de bijbehorende `.json`. Bestaande gewone MP4’s
+blijven afspeelbaar.
+
+Alleen bij [Download proxy](INSTALLATIE.md#proxy-downloaden) maakt Recorder
+van een HLS-proxy tijdelijk een gewone MP4, zonder beeld en geluid opnieuw
+te coderen. Houd voor de download ongeveer één extra proxy aan vrije ruimte
+beschikbaar op het opnamevolume.
 
 Geeft de Humax herhaaldelijk een lege FTP-lijst terug, bijvoorbeeld na
 formatteren, dan verschijnt **Niet gevonden op Humax** bij gesynchroniseerde

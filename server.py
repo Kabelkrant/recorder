@@ -1,5 +1,6 @@
 """Webinterface, FTP-controles en wachtrij. Start één instantie per catalogus."""
 from datetime import datetime, timedelta
+import errno
 from ipaddress import IPv4Address
 from io import BytesIO
 import json
@@ -15,9 +16,10 @@ import threading
 import tempfile
 import time
 
-from flask import Flask, abort, jsonify, request, send_file, session
+from flask import Flask, Response, abort, jsonify, request, send_file, session
 from waitress import serve
 
+import exports
 import humax
 import sidecar as sc
 import library as lib
@@ -340,6 +342,29 @@ def preview(number, key, name):
         abort(404)
 
 
+def download_mp4(path, stamp):
+    if request.method == "HEAD":
+        response = Response(mimetype="video/mp4")
+        response.automatically_set_content_length = False
+        return response
+    try:
+        file = exports.open_mp4(path, stamp)
+    except BlockingIOError:
+        return "Er lopen al twee proxydownloads. Probeer het straks opnieuw.", 503
+    except (OSError, subprocess.SubprocessError) as exc:
+        if getattr(exc, "errno", None) == errno.ENOSPC:
+            return "Onvoldoende vrije ruimte voor de MP4-download.", 507
+        return "De MP4-download kon niet worden gemaakt.", 500
+    try:
+        response = send_file(file, mimetype="video/mp4", download_name=path.name,
+                             as_attachment=True, conditional=False, etag=False)
+        response.content_length = os.fstat(file.fileno()).st_size
+        return response.make_conditional(request, accept_ranges=True, complete_length=response.content_length)
+    except BaseException:
+        file.close()
+        raise
+
+
 @app.get("/media/<number>/<kind>")
 def stream(number, kind):
     try:
@@ -352,6 +377,8 @@ def stream(number, kind):
             if not sc.owned(original, row, ext):
                 abort(404)
             path = original.with_suffix(ext)
+            if kind == "proxy" and sc.hls_key(row):
+                return download_mp4(path, row["local"][ext])
         else:
             abort(404)
         return send_file(path, mimetype=mime, download_name=path.name, conditional=True,

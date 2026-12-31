@@ -269,7 +269,7 @@ Recorder en controleer de rechten na het opslaan nogmaals.
    geeft aan dat je al tijdens de conversie kunt kijken. Klik op de miniatuur of op de regel
    ernaast om een opname te openen. Met **↑** en **↓** ga je door de lijst,
    met **Enter** open je de geselecteerde opname. Het slotje rechts bedien
-   je apart. **Download proxy** levert de 360p-versie zodra de `.mp4` klaar is.
+   je apart. **Download proxy** levert na de conversie een gewone 360p-MP4.
    **Download origineel** levert de ongewijzigde `.ts` voor bijvoorbeeld VLC. De eerste
    audiostream wordt indien aanwezig gekopieerd of omgezet naar AAC. Extra geluidssporen
    en ondertiteling blijven alleen in het origineel. Bij een conversiefout
@@ -330,15 +330,33 @@ achterlopen op het conversiepercentage. Bij een onbekende speelduur groeit
 de balk met de beschikbare video en staat er rechts `–:–`.
 
 Haal je de conversie in, dan wacht de speler en gaat hij verder zodra er
-meer beeld is. Sluiten van het venster stopt de conversie niet. Zodra de
-definitieve MP4 klaar is, schakelt de speler over naar de gewone bediening
-van de browser. De afspeelpositie en een eventuele pauze blijven behouden.
+meer beeld is. Sluiten van het venster stopt de conversie niet. Na de
+conversie blijft dezelfde HLS-stream open. De bediening, afspeelpositie
+en een eventuele pauze blijven behouden. Ook als je de opname later opent,
+gebruik je dezelfde afspeelbalk.
 
-De tijdelijke stream gebruikt HLS met gefragmenteerde MP4. De browser moet
+Nieuwe proxy’s gebruiken HLS met gefragmenteerde MP4. De browser moet
 H.264 en eventueel AAC ondersteunen, met Media Source Extensions of ingebouwde
-HLS-ondersteuning. Lukt dat niet, dan kun je wachten op de MP4 of het
-origineel downloaden. De speler gebruikt dezelfde aanmelding als de rest
-van Recorder. Een extra poort, externe videodienst of instelling is niet nodig.
+HLS-ondersteuning. Lukt dat niet, dan probeert de speler na de conversie
+het bestand rechtstreeks te openen. Eerdere gewone MP4’s behouden de
+browserbediening. Onder **ⓘ → Proxy → Opslag** zie je het formaat.
+De speler gebruikt dezelfde aanmelding als de rest van Recorder. Een extra
+poort, externe videodienst of instelling is niet nodig.
+
+### Proxy downloaden
+
+Kies **Download proxy** voor een gewone MP4. Bij een HLS-proxy kopieert
+FFmpeg de beeld- en geluidssporen zonder hercodering naar een tijdelijk
+bestand op het opnamevolume. Het kan even duren voordat de browser de
+download start. Houd bij een reverse proxy rekening met deze wachttijd
+bij het instellen van de leestime-out.
+
+Recorder controleert vooraf of de grootte van de proxy plus 64 MiB vrij is.
+Er kunnen twee HLS-proxydownloads tegelijk lopen. Bij dezelfde opname
+delen ze één tijdelijke kopie, ieder met een eigen leespositie. Na de
+laatste overdracht of het afbreken ervan komt de ruimte weer vrij.
+Bij annuleren tijdens de voorbereiding kan FFmpeg de kopie nog afmaken.
+Bestaande gewone MP4’s en originele `.ts`-bestanden kun je direct downloaden.
 
 ### Meten en begrenzen
 
@@ -520,12 +538,10 @@ overgeslagen. In **Logboek → Opschoning** staat hoeveel ruimte is vrijgemaakt.
 Dit staat los van automatisch verwijderen van opnames (`AUTO_DELETE`).
 
 Nieuwe conversies gebruiken een verborgen werkmap `.recorder-video-xxxxxxxx`.
-Daarin schrijft FFmpeg de fragmenten in één `stream.mp4` met een tijdelijke
-afspeellijst. Na de conversie maakt FFmpeg zonder hercodering de gewone MP4.
-Reserveer voor die laatste stap naast het origineel ongeveer tweemaal de
-grootte van de proxy. Recorder controleert de MP4 en ruimt de werkmap op.
-Bij een opgevraagde stream blijft het tijdelijke videobestand nog tien
-seconden open om de overgang voor kijkers op te vangen.
+Daarin schrijft FFmpeg alle fragmenten naar één `proxy.mp4` met een tijdelijke
+afspeellijst. Recorder controleert de video en fragmentgrenzen, verplaatst
+de MP4 naast de opname en bewaart de fragmentindex in de gelijknamige JSON.
+De werkmap verdwijnt. Bewaar bij verplaatsen en back-ups de hele set samen.
 De opstartscan ruimt achtergebleven eigen werkmappen op als ze niet vergrendeld
 zijn en alleen de verwachte tijdelijke bestanden bevatten.
 
@@ -600,6 +616,11 @@ vergrendelt haar, tenzij je expliciet `AUTO_SYNC` opgeeft. Verwijder
 `SYNC_WINDOWS` en `MANUAL_SYNC_MINUTES` uit Compose. Controleer na de
 upgrade ook de [nieuwe opties](README.md#instellingen).
 
+Vanaf bèta 12 gebruikt Recorder voor nieuwe proxy’s HLS. Bestaande MP4’s
+hoef je niet om te zetten. Let bij teruggaan op lange opnames: oudere
+versies kunnen JSON-bestanden groter dan 64 KiB overslaan en kennen
+de fragmentindex niet. Bewaar een back-up van de volledige opnamesets.
+
 Plan een update buiten de synchronisatie en videoconversie. Lees de
 release-opmerkingen. Bewaar je eigen paden en netwerkinstellingen. Bij
 een kanaaltag (`latest` voor stabiele versies of `beta` voor testversies) haal je het nieuwe image op en
@@ -623,7 +644,8 @@ nodig de bijbehorende back-up. Controleer na afloop de diagnose en de sloten.
 In een aparte Python-omgeving met `requirements.txt`, FFmpeg en ffprobe:
 `python -m unittest -b`. Optioneel: `python browser_test.py` en
 `python browser_preview_test.py` met Playwright en Chromium met H.264/AAC.
-De tweede test speelt een synthetische opname af tijdens de conversie en
-controleert de overgang naar MP4 voor twee kijkers. Beide browsertests
+De tweede test speelt een synthetische opname af tijdens de conversie,
+controleert dat twee kijkers dezelfde HLS-bron behouden en opent de
+voltooide opname opnieuw. Beide browsertests
 onderscheppen alle aanvragen met de Flask-testclient.
 Zie `FTP-onderzoek.md` voor de beperkingen van de tuner.

@@ -13,6 +13,7 @@ import uuid
 
 ORIGINALS = {".ts", ".nts", ".hmt", ".thm"}
 DERIVED = {".jpg", ".mp4"}
+MAX_INDEX = 1024 * 1024
 
 
 @contextmanager
@@ -162,20 +163,33 @@ def valid(meta):
         return False
 
 
+def hls_key(meta):
+    entry = meta.get("hls")
+    if (isinstance(entry, dict) and isinstance(entry.get("key"), str)
+            and re.fullmatch("[0-9a-f]{24}", entry["key"])
+            and isinstance(entry.get("index"), str) and 0 < len(entry["index"]) <= MAX_INDEX
+            and entry.get("stamp") == meta["local"].get(".mp4") and ".mp4" in meta["local"]):
+        return entry["key"]
+    return None
+
+
 def read(video):
     path = video.with_suffix(".json")
     if path.is_symlink():
         raise ValueError("Onveilig metadatapad")
     if not path.exists():
         return None
-    if not path.is_file() or path.stat().st_size > 65536:
+    if not path.is_file() or path.stat().st_size > 65536 + MAX_INDEX:
         raise ValueError("Ongeldig metadatabestand")
     try:
-        meta = json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_bytes()
+        meta = json.loads(raw.decode("utf-8"))
     except RecursionError:
         raise ValueError("Te diep geneste metadata") from None
     if not valid(meta):
         raise ValueError("Onbekende metadata")
+    if len(raw) > 65536 and (not hls_key(meta) or len(raw) - len(meta["hls"]["index"]) > 65536):
+        raise ValueError("Metadatabestand te groot")
     return meta
 
 
@@ -186,9 +200,12 @@ def write(video, meta):
         entry = meta.get(key)
         if not isinstance(entry, dict) or entry.get("stamp") != meta["local"].get(ext):
             meta.pop(key, None)
+    if not hls_key(meta):
+        meta.pop("hls", None)
+    extra = len(meta["hls"]["index"]) if "hls" in meta else 0
     # Afgeleide informatie mag een bestaande set nooit onleesbaar maken.
     for key in ("mediaInfo", "proxyInfo", "program", None):
-        if len(json.dumps(meta, indent=2, ensure_ascii=False).encode()) < 65536:
+        if len(json.dumps(meta, indent=2, ensure_ascii=False).encode()) < 65536 + extra:
             break
         if key is None:
             raise ValueError("Metadatabestand te groot")

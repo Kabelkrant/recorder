@@ -194,8 +194,8 @@ def run_video(args, progress, timeout=12 * 3600):
             try:
                 _, status, usage = os.wait4(proc.pid, 0)
                 proc.returncode = os.waitstatus_to_exitcode(status)
-                progress.cpu = (progress.cpu or 0) + usage.ru_utime + usage.ru_stime
-                progress.wall = (progress.wall or 0) + (time.monotonic() - start)
+                progress.cpu = usage.ru_utime + usage.ru_stime
+                progress.wall = time.monotonic() - start
             except ChildProcessError:
                 # Bij een time-out kan Popen.kill() de exitstatus al hebben opgehaald.
                 raise subprocess.TimeoutExpired(args, timeout) from None
@@ -225,13 +225,11 @@ def encode(inputs, target, route, *, info=None, progress=None, speed=0, audio="f
     if speed:
         device = [*device, "-readrate", str(speed)]
     stats = ["-nostats", "-stats_period", "1", "-progress", "pipe:1"] if progress else []
-    if progress:
-        progress.cpu = progress.wall = None
     args = FF + stats + device + inputs + [
         "-map", "0:v:0", "-map", "0:a:0?", "-vf", filters, *encoder,
         *audio_args(audio)]
     if preview:
-        stream = progress.preview = Preview(Path(target).parent)
+        stream = progress.preview = Preview(Path(target).parent, Path(target).name)
         # Eén groeiende fMP4 met een index van afgesloten fragmenten.
         args += ["-g", "50", "-flags", "+cgop"]
         if route == "cpu":
@@ -240,11 +238,7 @@ def encode(inputs, target, route, *, info=None, progress=None, speed=0, audio="f
                  "-hls_segment_type", "fmp4", "-hls_flags", "single_file+independent_segments",
                  "-hls_segment_filename", str(stream.video), str(stream.index)]
         run_video(args, progress)
-        stream.update()
-        # Lees alleen de video, nooit instructies uit een afspeellijst.
-        run_video(FF + ["-protocol_whitelist", "file", "-f", "mov", "-i", str(stream.video),
-                        "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart",
-                        str(target)], progress, timeout=3600)
+        stream.update(final=True)
     else:
         args += ["-movflags", "+faststart", str(target)]
         if progress:

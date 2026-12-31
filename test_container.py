@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import exports
 import humax
 import library as lib
 import media
@@ -547,13 +548,12 @@ class ContainerTests(unittest.TestCase):
             self.assertIsNone(progress.preview)
             if route == "qsv":
                 target.write_bytes(b"partial")
-                stream = progress.preview = preview.Preview(target.parent)
+                stream = progress.preview = preview.Preview(target.parent, target.name)
                 stream.video.write_bytes(b"partial")
                 stream.index.write_bytes(b"partial")
                 raise ValueError()
             self.assertEqual(route, "vaapi")
             self.assertFalse(target.exists())
-            self.assertFalse((target.parent/"stream.mp4").exists())
             self.assertFalse((target.parent/"stream.m3u8").exists())
             progress.report({"out_time_us":"50000000","speed":" 2.45x"})
             with patch.object(sc, "save") as save:
@@ -599,7 +599,7 @@ class ContainerTests(unittest.TestCase):
         self.assertTrue((legacy / "proxy.mp4").exists())
         self.assertTrue(self.movie.exists())
 
-    def test_preview_access_and_handoff(self):
+    def test_preview_access_and_persistent_playlist(self):
         job = media.Progress(self.number, 100)
         with patch.object(media, "_progress", job), sc.video_workspace(lib.DATA) as work:
             stream = job.preview = preview.Preview(work)
@@ -636,16 +636,29 @@ class ContainerTests(unittest.TestCase):
             for name in ("index.m3u8","init.mp4","0.m4s"):
                 self.assertEqual(self.get(path+name).status_code,401)
             self.login()
-            with patch.object(preview.threading, "Timer") as timer:
-                stream.finish(self.number)
-                timer.return_value.start.assert_called_once()
-                expire = timer.call_args.args[1]
-                self.addCleanup(lambda: expire() if (self.number,stream.key) in preview._handoffs else None)
+            with self.assertRaises(ValueError):
+                stream.update(final=True)
+            stream.video.write_bytes(b"initfirstlast")
+            with stream.index.open("a") as out:
+                out.write("#EXT-X-ENDLIST\n")
+            stream.update(final=True)
+            thumb = work/"preview.jpg"
+            thumb.write_bytes(b"jpg")
+            lib.finish(lib.claim(), {".mp4":stream.video,".jpg":thumb},"CPU",4,
+                       hls={"key":stream.key,"index":stream.playlist.index})
+            with self.get(path+"1.m4s") as res:
+                self.assertEqual(res.data,b"last")
+        lib.index(startup=True)
+        item, = self.get().json["items"]
+        self.assertEqual(item["hls"],stream.key)
+        self.assertNotIn("index",item)
+        lib.change(self.number,"lock")
         with self.get(path+"index.m3u8") as res:
             self.assertIn(b"#EXT-X-ENDLIST",res.data)
         with self.get(path+"0.m4s") as res:
             self.assertEqual(res.data,b"first")
-        expire()
+        self.assertEqual(self.get(path+"2.m4s").status_code,404)
+        self.movie.with_suffix(".mp4").write_bytes(b"changed")
         self.assertEqual(self.get(path+"0.m4s").status_code,404)
 
     def test_preview_invalid_ranges_and_encoder_retry(self):
@@ -677,6 +690,81 @@ class ContainerTests(unittest.TestCase):
             self.assertEqual(response.status_code, 206)
             self.assertEqual(response.data, b"234")
             self.assertIn("attachment", response.headers["Content-Disposition"])
+
+    def test_on_demand_download_sharing_and_cancel(self):
+        path = f"/media/{self.number}/proxy"
+        with sc.video_workspace(lib.DATA) as work:
+            src, thumb = work/"proxy.mp4", work/"preview.jpg"
+            src.write_bytes(b"initfirstlast")
+            thumb.write_bytes(b"jpg")
+            lib.finish(lib.claim(), {".mp4":src,".jpg":thumb},"CPU",4,
+                       hls={"key":"a"*24,"index":"4,5,4"})
+        output = b"ordinary mp4"*5000
+
+        def copy(source, stamp, target):
+            self.assertEqual(source,self.movie.with_suffix(".mp4"))
+            self.assertEqual(stamp[0],13)
+            target.write(output)
+            target.flush()
+
+        with patch.object(exports,"remux",side_effect=copy) as remux:
+            self.assertEqual(self.client.head(path,base_url=self.address).status_code,200)
+            with self.get(path.replace("/proxy","/play")) as fallback:
+                self.assertEqual(fallback.data,b"initfirstlast")
+            remux.assert_not_called()
+            with self.get(path) as first:
+                self.assertEqual(first.content_length,len(output))
+                self.assertIn("attachment",first.headers["Content-Disposition"])
+                with self.get(path,headers={"Range":"bytes=11-22"}) as second:
+                    self.assertEqual(self.get(path).status_code,503)
+                    self.assertEqual((second.status_code,second.data),(206,output[11:23]))
+                remux.assert_called_once()
+                self.assertTrue(exports._jobs)
+                self.assertTrue(output.startswith(next(iter(first.response))))
+                # De eerste kijker breekt de download hier af.
+            self.assertFalse(exports._jobs)
+            with self.get(path,headers={"Range":"bytes=999999-"}) as invalid:
+                self.assertEqual(invalid.status_code,416)
+            self.assertFalse(exports._jobs)
+        with patch.object(exports,"remux",side_effect=OSError(errno.ENOSPC,"full")):
+            self.assertEqual(self.get(path).status_code,507)
+        self.assertFalse(exports._jobs)
+        self.assertEqual(self.movie.with_suffix(".mp4").read_bytes(),b"initfirstlast")
+        self.assertEqual(self.get().json["items"][0]["proxy"],"klaar")
+
+    def test_classic_mp4_needs_no_export(self):
+        with sc.video_workspace(lib.DATA) as work:
+            src, thumb = work/"proxy.mp4", work/"preview.jpg"
+            src.write_bytes(b"classic")
+            thumb.write_bytes(b"jpg")
+            lib.finish(lib.claim(), {".mp4":src,".jpg":thumb},"CPU",4)
+        lib.index(startup=True)
+        self.assertNotIn("hls", self.get().json["items"][0])
+        with patch.object(exports,"open_mp4",side_effect=AssertionError):
+            for kind in ("play","proxy"):
+                with self.get(f"/media/{self.number}/{kind}") as response:
+                    self.assertEqual(response.data,b"classic")
+
+    def test_long_hls_sidecar(self):
+        # Zes uur aan fragmenten: ook een index boven 64 KiB moet leesbaar blijven.
+        index = "1024" + ",210123"*10800 + ",2000:125000"
+        size = 1024 + 10800*210123 + 2000
+        meta = sc.read(self.movie)
+        meta["local"][".mp4"] = [size,1]
+        meta["hls"] = {"key":"a"*24,"index":index,"stamp":[size,1]}
+        sc.write(self.movie,meta)
+        saved = sc.read(self.movie)
+        self.assertEqual(sc.hls_key(saved),"a"*24)
+        listing = preview.restore(saved["hls"]["index"],size)
+        self.assertEqual(listing.seconds,21600.125)
+        self.assertEqual(listing.ranges["10800.m4s"],(size-2000,2000))
+        with self.assertRaises(ValueError):
+            preview.restore(index,size-1)
+        with self.assertRaises(ValueError):
+            preview.restore("1024,123:0",1147)
+        meta["local"][".mp4"][1] = 2
+        sc.write(self.movie,meta)
+        self.assertNotIn("hls",sc.read(self.movie))
 
     def test_idle_without_disk_access(self):
         # Laat de videowachtrij leeglopen en simuleer een geconfigureerde tuner.
@@ -1446,6 +1534,8 @@ runpy.run_module('worker', run_name='__main__')
         self.assertTrue(media.process_next())
         item = self.get().json["items"][0]
         self.assertEqual((item["proxy"],item["codec"]),("klaar","CPU"))
+        self.assertIn("hls",item)
+        self.assertIn(b"moof",self.movie.with_suffix(".mp4").read_bytes())
         with patch.object(media, "inspect_file", side_effect=AssertionError):
             for kind,codec,sound in (("media","mpeg2video","mp2"), ("proxy","h264","aac")):
                 details = self.get(f"/api/items/{self.number}/info/{kind}").json["fields"]
@@ -1459,12 +1549,17 @@ runpy.run_module('worker', run_name='__main__')
             with self.get(f"/media/{self.number}/"+kind) as response:
                 self.assertEqual(response.status_code, 200)
                 self.assertTrue(response.data)
+                if kind=="proxy":
+                    self.assertNotIn(b"moof",response.data)
+                    self.assertIn(b"moov",response.data)
+        self.assertFalse(exports._jobs)
         self.movie.with_suffix(".jpg").unlink()
         lib.index()
         with patch.object(media, "encode") as encode:
             self.assertTrue(media.process_next())
             encode.assert_not_called()
         self.assertTrue(self.movie.with_suffix(".jpg").exists())
+        self.assertEqual(self.get().json["items"][0]["hls"],item["hls"])
         self.movie.with_suffix(".mp4").unlink()
         lib.index()
         self.assertTrue(media.process_next())

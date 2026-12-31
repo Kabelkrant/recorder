@@ -7,7 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import exports
 import media
+import preview
 import transcode as tc
 
 
@@ -36,13 +38,17 @@ class VideoTests(unittest.TestCase):
             def packets(path):
                 return subprocess.check_output(tc.FF + ["-i",str(path),"-map","0:v","-map","0:a",
                                                         "-c","copy","-f","streamhash","pipe:1"],timeout=10)
-            encoded = packets(stream.video)
-            # De MP4 moet zelfstandig blijven werken nadat de tijdelijke set weg is.
-            stream.video.unlink()
+            self.assertEqual(stream.video,target)
+            self.assertIn(b"moof",target.read_bytes())
             stream.index.unlink()
-            self.assertEqual(packets(target),encoded)
+            self.assertEqual(preview.restore(stream.playlist.index,target.stat().st_size),stream.playlist)
+            output = Path(work)/"download.mp4"
+            with output.open("wb") as file:
+                exports.remux(target,[target.stat().st_size,target.stat().st_mtime_ns],file)
+            self.assertNotIn(b"moof",output.read_bytes())
+            self.assertEqual(packets(output),packets(target))
             # De AAC-tijdstempel kan één beeld vóór het eerste videobeeld liggen.
-            self.assertIn(int(tc.inspect_file(target,proxy=True)["streams"][0]["nb_frames"]),(150,151))
+            self.assertIn(int(tc.inspect_file(output,proxy=True)["streams"][0]["nb_frames"]),(150,151))
 
     def test_interlaced_and_anamorphic(self):
         stream = {"codec_type":"video", "codec_name": "h264", "display_aspect_ratio": "16:9",

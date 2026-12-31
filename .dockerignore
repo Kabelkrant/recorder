@@ -10,6 +10,7 @@
 !remnants.py
 !transcode.py
 !preview.py
+!exports.py
 !server.py
 !start.py
 !preferences.py

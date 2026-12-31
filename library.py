@@ -138,7 +138,8 @@ def has_poster(meta):
 
 
 def row(video, meta):
-    return {**meta, "path": str(video.relative_to(DATA)), "size": meta["local"][".ts"][0],
+    # Bewaar in de catalogus alleen de sleutel, niet alle fragmentbereiken.
+    return {**meta, "hls": sc.hls_key(meta), "path": str(video.relative_to(DATA)), "size": meta["local"][".ts"][0],
             "present": {ext for ext in meta["local"].keys() & sc.ORIGINALS
                         if sc.owned(video, meta, ext)},
             "poster": has_poster(meta) and sc.owned(video, meta, ".jpg")}
@@ -154,6 +155,8 @@ def overview():
     items = []
     for r in _items.copy().values():
         item = {**{k: r[k] for k in keys}, "managed": bool(r["source"]), "pipeline": r.get("pipeline")}
+        if r["proxy"] == "klaar" and r["hls"]:
+            item["hls"] = r["hls"]
         fields = program_fields(r)
         channel = fields.get("channel")
         if isinstance(channel, str) and channel.strip():
@@ -374,7 +377,7 @@ def measure_free():
         pass  # Behoud de vorige meting bij een tijdelijk onbereikbaar volume.
 
 
-def finish(item, outputs=None, codec=None, duration=None, *, pipeline=None, original_info=None, proxy_info=None):
+def finish(item, outputs=None, codec=None, duration=None, *, pipeline=None, original_info=None, proxy_info=None, hls=None):
     global _converting
     with sc.locked(DATA):
         try:
@@ -385,6 +388,10 @@ def finish(item, outputs=None, codec=None, duration=None, *, pipeline=None, orig
                 meta["mediaInfo"] = {"stamp": meta["local"][".ts"], "fields": original_info}
             if outputs is not None:
                 store_outputs(video, meta, outputs)
+                if ".mp4" in outputs:
+                    meta.pop("hls", None)
+                    if hls:
+                        meta["hls"] = {**hls, "stamp": meta["local"][".mp4"]}
                 if proxy_info:
                     meta["proxyInfo"] = {"stamp": meta["local"][".mp4"], "fields": proxy_info}
                 meta.update(proxy="klaar", codec=codec, duration=duration)

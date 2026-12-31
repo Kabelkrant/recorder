@@ -56,44 +56,52 @@ function updatePlayer() {
   current = item;
   const ready = item.proxy==="klaar";
   const job = item.proxy==="bezig" && state.conversion?.id===item.id ? state.conversion : null;
+  // De conversie kan precies tussen de catalogus- en voortgangsmetingen eindigen.
+  if (item.proxy==="bezig" && !job && playback.source) return;
   $("retry").hidden = item.proxy!=="fout";
   $("mp4").hidden = !ready;
+  $("mp4").title = item.hls ? "De gewone MP4 wordt bij het downloaden gemaakt. Dit kan even duren." : "";
   if (ready) $("mp4").href = `/media/${item.id}/proxy`;
   else $("mp4").removeAttribute("href");
-  const source = ready ? "mp4" : job?.preview;
+  const source = ready ? item.hls || "mp4" : job?.preview;
   if (source!==playback.source) {
-    // Onthoud ook een bewuste pauze als FFmpeg wisselt van encoder of klaar is.
+    // Alleen een nieuwe encoderpoging krijgt een andere HLS-bron.
     const position = video.readyState ? video.currentTime : playback.position;
     const playing = playback.playing;
     unloadSource();
     playback = {source,position,playing,available:0};
-    if (ready) playFinal(playback);
+    if (source==="mp4") playFile(playback);
   }
+  playback.complete = ready;
+  if (ready && playback.failed && !playback.direct) playFile(playback);
+  const streaming = source && !playback.direct && !playback.failed;
+  const catchingUp = streaming && !ready && !playback.started && playback.position>=job.available;
   if (playback.error) $("detail").textContent = playback.error;
   else if (ready) {
     $("detail").textContent = `360p · H.264 · ${conversionMethod(item)} · Origineel ${size(item.size)}`;
   } else if (job) {
-    const catchingUp = source && !playback.started && playback.position>=job.available;
     const label = catchingUp ? "Wachten op de vorige positie…" : source ? "Proxy maken" : "Wachten op de eerste fragmenten…";
     const parts = [label,job.route];
     if (job.percent!=null) parts.push(`${job.percent}%`);
     if (job.speed) parts.push(job.speed.toLocaleString("nl-NL")+"×");
     $("detail").textContent = parts.join(" · ");
-    if (source) {
-      playback.total = job.duration || item.duration;
-      playback.available = job.available;
-      if (!playback.started && !catchingUp) {
-        playback.started = true;
-        startPreview(playback);
-      }
-      drawTransport();
-    }
   } else {
     $("detail").textContent = `Proxy: ${item.proxy}. Je kunt het origineel downloaden en in VLC openen.`;
   }
+  if (streaming) {
+    playback.total = job?.duration || item.duration;
+    playback.available = ready ? item.duration : job.available;
+    if (!playback.started && !catchingUp) {
+      playback.started = true;
+      startHls(playback);
+    }
+    drawTransport();
+  }
 }
 
-function playFinal(session) {
+function playFile(session) {
+  session.direct = true;
+  session.error = null;
   $("screen").hidden = false;
   video.onloadedmetadata = ()=>{
     if (session.position) video.currentTime = Math.min(session.position,video.duration);
@@ -106,13 +114,14 @@ function playFinal(session) {
   if (session.playing) video.play().catch(()=>{});
 }
 
-async function startPreview(session) {
+async function startHls(session) {
   const url = `/media/${current.id}/preview/${session.source}/index.m3u8`;
-  const active = ()=>playback===session && $("player").open && !session.error;
+  const active = ()=>playback===session && $("player").open && !session.failed;
   const failed = ()=>{
     if (!active()) return;
     session.position = video.currentTime || session.position;
-    session.error = "Voorlopig afspelen lukt niet. De speler schakelt over zodra de MP4 klaar is.";
+    session.failed = true;
+    session.error = "HLS afspelen lukt niet. De speler probeert het bestand zodra de conversie klaar is.";
     unloadSource();
     updatePlayer();
     refresh();
@@ -132,7 +141,7 @@ async function startPreview(session) {
       if (!video.ended && !video.error) session.playing=false;
       drawTransport();
     };
-    video.onended = ()=>{ session.waiting=true; drawTransport(); };
+    video.onended = ()=>{ session.waiting=!session.complete; drawTransport(); };
     video.onerror = failed;
     $("togglePlay").onclick = video.onclick = ()=>{
       if (video.paused) video.play().catch(()=>{});
@@ -164,7 +173,7 @@ async function startPreview(session) {
     const extend = end=>{
       if (!active() || !Number.isFinite(end)) return;
       session.loaded = end;
-      if (session.playing && video.ended && end>video.currentTime+0.25) {
+      if (session.waiting && session.playing && video.ended && end>video.currentTime+0.25) {
         video.currentTime = Math.max(0,video.currentTime-0.1);
         video.play().catch(()=>{});
       }
@@ -174,7 +183,10 @@ async function startPreview(session) {
       const hls = session.hls = new Hls({enableWorker:false, lowLatencyMode:false,
         startPosition:session.position, backBufferLength:30, maxBufferLength:20, maxMaxBufferLength:40});
       hls.on(Hls.Events.ERROR,(_,data)=>{ if (data.fatal) failed(); });
-      hls.on(Hls.Events.LEVEL_UPDATED,(_,data)=>extend(data.details.totalduration));
+      hls.on(Hls.Events.LEVEL_UPDATED,(_,data)=>{
+        session.finalLength = data.details.live ? null : data.details.totalduration;
+        extend(data.details.totalduration);
+      });
       hls.loadSource(url);
       hls.attachMedia(video);
     } else if (native) {
@@ -190,7 +202,8 @@ async function startPreview(session) {
 }
 
 function availableTime() {
-  const {available,loaded} = playback;
+  const {available,loaded,finalLength} = playback;
+  if (finalLength) return finalLength;
   if (!playback.hls && video.seekable.length) {
     return Math.min(available,video.seekable.end(video.seekable.length-1));
   }
@@ -207,7 +220,7 @@ function drawTransport() {
   if (!playback || $("transport").hidden) return;
   const {total,waiting} = playback;
   const available = availableTime();
-  const end = Math.max(available,total || 0,1);
+  const end = playback.finalLength || Math.max(available,total || 0,1);
   const time = Math.min(available,video.currentTime);
   const seek = $("seek");
   seek.max = end;
@@ -219,7 +232,8 @@ function drawTransport() {
   $("length").textContent = total ? clock(Math.round(end)) : "–:–";
   const limit = `Beschikbaar tot ${clock(Math.floor(available))}`;
   seek.setAttribute("aria-valuetext",`${$("position").textContent} · ${limit}`);
-  $("available").textContent = waiting && playback.playing && time>=available-0.5 ? "Wachten op conversie…" : limit;
+  $("available").textContent = playback.complete ? "" :
+    waiting && playback.playing && time>=available-0.5 ? "Wachten op conversie…" : limit;
   const button = $("togglePlay");
   button.title = video.paused ? "Afspelen" : "Pauzeren";
   button.setAttribute("aria-label",button.title);

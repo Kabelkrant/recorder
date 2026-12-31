@@ -61,7 +61,7 @@ function showTechnical(panel, data, item, proxy) {
     ["Beeldopbouw", scan[v.field_order]], ["Pixelformaat", v.pix_fmt],
     ["Videobitrate", bitrate(v.bit_rate)]
   ];
-  if (proxy) rows.push(["Conversie", conversionMethod(item)]);
+  if (proxy) rows.push(["Opslag", item.hls ? "HLS · gefragmenteerde MP4" : "MP4"],["Conversie", conversionMethod(item)]);
   for (const [i,a] of (info.audio || []).entries()) {
     const channels = a.channel_layout || (a.channels && `${a.channels} kanalen`);
     const rate = a.sample_rate && Number(a.sample_rate).toLocaleString("nl-NL")+" Hz";
