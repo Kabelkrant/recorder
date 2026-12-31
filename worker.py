@@ -1,6 +1,5 @@
 """Afzonderlijk proces: de eindtijd geldt ook tijdens blokkerende FTP-verbindingen."""
 from datetime import datetime
-import fcntl
 import ftplib
 import json
 import signal
@@ -11,6 +10,14 @@ import humax
 import library as lib
 
 
+class Cancelled(BaseException):
+    pass
+
+
+def cancel(*_):
+    raise Cancelled()
+
+
 def notify(path, number):
     print(lib.DOWNLOADED + json.dumps([str(path), number]), flush=True)
 
@@ -18,10 +25,9 @@ def notify(path, number):
 def run(end):
     config = lib.endpoint()
     signal.signal(signal.SIGALRM, humax.stop)
-    signal.signal(signal.SIGTERM, humax.stop)
+    signal.signal(signal.SIGTERM, cancel)
     signal.setitimer(signal.ITIMER_REAL, max(.01, end - time.time()))
-    with (lib.DATA / ".humax.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with humax.sync_lock(lib.DATA):
         now = datetime.now()
         for attempt in range(6):
             try:
@@ -42,8 +48,9 @@ def run(end):
         result = humax.sync(config, lib.DATA, first, second, now, end, lib.options()["layout"],
                             on_complete=notify)
         if not result and first == second and second:
-            # Voorkom dat de wekker een lokale opruiming halverwege afbreekt.
+            # Laat een al gestarte lokale opruiming altijd afmaken.
             signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
             lib.observe(first, second, complete=True)
         else:
             print("Bewaartermijnen niet bijgewerkt: onvolledige, lege of veranderde inventaris.")
@@ -53,6 +60,8 @@ def run(end):
 if __name__ == "__main__":
     try:
         sys.exit(run(float(sys.argv[1])))
+    except Cancelled:
+        sys.exit(2)
     except humax.Deadline:
         sys.exit("Eindtijd bereikt. Onvoltooide bestanden zijn uitgesteld.")
     except (humax.PinFileError, humax.UnexpectedDataPeer) as exc:

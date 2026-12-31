@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import signal
 import socket
 import subprocess
 import sys
@@ -29,6 +30,10 @@ app.config.update(MAX_CONTENT_LENGTH=8192, SECRET_KEY=secrets.token_bytes(32),
 busy = threading.Lock()
 video_wakeup = threading.Event()
 activity = None
+sync_guard = threading.Lock()
+sync_process = None
+SYNC_TASKS = ("Handmatige synchronisatie", "Geplande synchronisatie")
+STOPPING = "Synchronisatie stoppen"
 
 
 def protect_private(f):
@@ -115,7 +120,9 @@ def overview():
         local.add("pin")
     sources = {k: pref.LOCKS.get(k, "Lokaal" if k in local else "Standaard") for k in pref.NAMES}
     running = app.config.get("LISTENER", pref.listener(opts))
-    return jsonify(items=items, activity=activity, configured=lib.configured(opts),
+    task = activity
+    return jsonify(items=items, activity=task, can_stop=task in SYNC_TASKS, stopping=task == STOPPING,
+                   configured=lib.configured(opts),
                    options=opts, sources=sources, locked=pref.LOCKS, pin_set=pin_set,
                    restart=running != pref.listener(opts),
                    report=lib.get("diagnose"), qsv=media.qsv_available(),
@@ -270,7 +277,7 @@ def worker_line(line):
 
 
 def execute(kind, end):
-    global activity
+    global activity, sync_process
     try:
         if kind == "Bibliotheek scannen":
             count = lib.index()
@@ -285,16 +292,30 @@ def execute(kind, end):
             return
         lib.log(f"{kind} gestart tot {datetime.fromtimestamp(end):%H:%M}.")
         cmd = [sys.executable, "-u", str(Path(__file__).with_name("worker.py")), str(end)]
-        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as proc:
-            for line in proc.stdout:
-                worker_line(line)
+        with sync_guard:
+            proc = None if activity == STOPPING else subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            sync_process = proc
+        if proc is not None:
+            with proc:
+                for line in proc.stdout:
+                    worker_line(line)
+        with sync_guard:
+            sync_process = None
+            stopped = activity == STOPPING and (proc is None or proc.returncode in (2, -signal.SIGTERM))
+            activity = "Synchronisatie afronden"
         lib.index()
         video_wakeup.set()
-        lib.log("Synchronisatie afgerond." if not proc.returncode else "Synchronisatie niet volledig.")
+        if stopped:
+            lib.log("Synchronisatie gestopt op verzoek. Voltooide downloads blijven bewaard.")
+        else:
+            lib.log("Synchronisatie afgerond." if not proc.returncode else "Synchronisatie niet volledig.")
     except Exception as exc:
         lib.log("Taak afgebroken: " + type(exc).__name__, "Systeem")
     finally:
-        activity = None
+        with sync_guard:
+            sync_process = None
+            activity = None
         busy.release()
 
 
@@ -307,9 +328,23 @@ def launch(kind, end=None):
     return True
 
 
+@app.post("/api/stop")
+def stop_sync():
+    global activity
+    with sync_guard:
+        if activity == STOPPING:
+            return "", 202
+        if activity not in SYNC_TASKS or (sync_process is not None and sync_process.poll() is not None):
+            abort(409, "Er loopt geen synchronisatie meer.")
+        if sync_process is not None:
+            sync_process.terminate()
+        activity = STOPPING
+    return "", 202
+
+
 @app.post("/api/start/<kind>")
 def manual(kind):
-    tasks = {"diagnose": "Diagnose", "sync": "Handmatige synchronisatie", "video": "Videotest",
+    tasks = {"diagnose": "Diagnose", "sync": SYNC_TASKS[0], "video": "Videotest",
              "scan": "Bibliotheek scannen"}
     if kind not in tasks:
         abort(404)
@@ -330,7 +365,7 @@ def schedule(now):
             key = f"{now.date()} {start}"
             end = datetime.fromisoformat(f"{now.date()}T{stop}").timestamp()
             if (lib.get("last") != key and end - now.timestamp() > 90
-                    and launch("Geplande synchronisatie", end)):
+                    and launch(SYNC_TASKS[1], end)):
                 lib.put("last", key)
 
 

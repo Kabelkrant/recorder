@@ -3,6 +3,7 @@ from playwright.sync_api import sync_playwright
 from test_container import ContainerTests
 import library as lib
 import preferences as pref
+import server
 
 
 def simulate(req_route):
@@ -56,6 +57,10 @@ if __name__ == "__main__":
             assert "Proxy maken" in rows.last.inner_text()
             assert rows.last.locator(".play, .quality").count() == 0
             assert rows.first.locator(".play").count() == 1
+            server.activity = "Geplande synchronisatie"
+            page.evaluate("refresh()")
+            stop = page.get_by_role("button", name="Synchronisatie stoppen")
+            assert stop.is_visible() and not page.locator("#sync").is_visible()
             for width in (1280, 375):
                 page.set_viewport_size({"width":width,"height":810})
                 first, second = rows.first.bounding_box(), rows.last.bounding_box()
@@ -64,6 +69,17 @@ if __name__ == "__main__":
                 assert first["y"] + first["height"] <= second["y"] + 1
                 assert thumb["width"] <= 112 and thumb["x"] + thumb["width"] < title["x"]
                 assert page.evaluate("document.body.scrollWidth") <= width
+            page.once("dialog", lambda dialog: dialog.dismiss())
+            stop.click()
+            assert server.activity == "Geplande synchronisatie"
+            page.once("dialog", lambda dialog: dialog.accept())
+            with page.expect_response("**/api/stop") as stopped:
+                stop.click()
+            assert stopped.value.status == 202
+            page.wait_for_selector("#stop:disabled")
+            server.activity = None
+            page.evaluate("refresh()")
+            assert page.locator("#sync").is_enabled() and page.locator("#stop").is_hidden()
             page.set_viewport_size({"width":1280,"height":810})
             rows.first.locator(".lock").click()
             page.wait_for_selector(".locked")

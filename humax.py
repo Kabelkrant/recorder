@@ -198,6 +198,29 @@ class Changed(Exception):
     pass
 
 
+@contextlib.contextmanager
+def sync_lock(root):
+    """Hetzelfde exclusieve slot voor downloaden en herstel na een harde stop."""
+    fd = os.open(root / ".humax.lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Ongeldig synchronisatieslot")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def finish_write():
+    # Een stop mag niet tussen het vervangen van de opname en haar JSON vallen.
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGALRM})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
 def download(ftp, path, expected, target, commit=None):
     size = expected[path][0]
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -252,7 +275,7 @@ def destination(dest, known, source, day, layout):
 
 def publish(dest, movie, video, path, expected, temp, stamp, identity, date):
     ext = path.suffix.lower()
-    with sc.locked(dest):
+    with sc.locked(dest), finish_write():
         target = sc.safe(dest, movie if ext == ".ts" else movie.with_suffix(ext))
         meta = sc.read(movie)
         if (sc.stamp(target) != stamp or (meta and meta["id"]) != identity
@@ -377,8 +400,7 @@ def main():
             signal.signal(signal.SIGALRM, stop)
             signal.setitimer(signal.ITIMER_REAL, max(.01, end - time.time()))
             args.doel.mkdir(exist_ok=True)
-            lock = stack.enter_context((args.doel / ".humax.lock").open("a"))
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            stack.enter_context(sync_lock(args.doel))
         for attempt in range(6):
             try:
                 with connect(args.config) as ftp:

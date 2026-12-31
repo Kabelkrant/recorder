@@ -244,6 +244,10 @@ async function refresh() {
     $("limit").textContent=opts.minutes;
     $("pin").placeholder=state.pin_set ? "Ingesteld" : "Vier cijfers";
     $("scan").disabled=$("sync").disabled=$("diagnose").disabled=$("videoTest").disabled=!!state.activity;
+    $("sync").hidden=state.can_stop || state.stopping;
+    $("stop").hidden=!$("sync").hidden;
+    $("stop").disabled=state.stopping;
+    $("stop").querySelector("span").textContent=state.stopping ? "Stoppen…" : "Synchronisatie stoppen";
     $("device").textContent=state.qsv ? "Intel-apparaat toegankelijk. Controleer de werking met de videotest." :
       "Geen toegang tot /dev/dri/renderD128. Recorder gebruikt de CPU.";
     $("videoResult").textContent=state.activity==="Videotest" ? "Test loopt…" : state.video_test ?
@@ -266,6 +270,11 @@ $("category").oninput=$("logsearch").oninput=logs;
 $("setup").onclick=()=>openTab("settings");
 $("add").onclick=()=>slot();
 $("sync").onclick=()=>post("start/sync");
+$("stop").onclick=async()=>{
+  if (!confirm("Synchronisatie stoppen? De lopende download gaat verloren en begint de volgende keer opnieuw. Voltooide opnames blijven bewaard en videoconversies gaan door.")) return;
+  $("stop").disabled=true;
+  if (!await post("stop")) await refresh();
+};
 $("scan").onclick=async()=>{
   $("scan").disabled=true;
   if (await post("start/scan")) toast("Lokale bibliotheekscan gestart");

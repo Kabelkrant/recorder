@@ -6,6 +6,7 @@ import re
 import secrets
 import socket
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -349,13 +350,106 @@ class ContainerTests(unittest.TestCase):
         for kind, code in (("Geplande synchronisatie", 0), ("Handmatige synchronisatie", 1)):
             with self.subTest(kind=kind), patch.object(subprocess, "Popen") as process, \
                  patch.object(lib, "index", wraps=lib.index) as scan:
-                proc = process.return_value.__enter__.return_value
+                proc = process.return_value
                 proc.stdout = []
                 proc.returncode = code
                 self.assertTrue(server.busy.acquire(False))
                 server.execute(kind, server.time.time()+60)
                 scan.assert_called_once_with()
                 self.assertFalse(server.busy.locked())
+
+    def test_stop_requires_login_and_running_sync(self):
+        self.assertEqual(self.post("stop").status_code, 409)
+        with patch.object(server, "activity", "Diagnose"):
+            self.assertFalse(self.get().json["can_stop"])
+            self.assertEqual(self.post("stop").status_code, 409)
+        self.assertEqual(self.client.post("/api/stop", base_url=self.address, json={}).status_code, 403)
+        self.post("logout")
+        self.assertEqual(self.post("stop").status_code, 401)
+
+    def test_stop_before_worker_starts(self):
+        for task in server.SYNC_TASKS:
+            with patch.object(server, "activity", task), patch.object(subprocess, "Popen") as process:
+                self.assertTrue(server.busy.acquire(False))
+                self.assertTrue(self.get().json["can_stop"])
+                self.assertEqual(self.post("stop").status_code, 202)
+                self.assertTrue(self.get().json["stopping"])
+                self.assertEqual(self.post("stop").status_code, 202)
+                server.execute(task, server.time.time()+60)
+                process.assert_not_called()
+                self.assertFalse(server.busy.locked())
+                self.assertIn("gestopt op verzoek", lib.events()[0]["message"])
+
+    def test_stop_during_download_and_recover_after_kill(self):
+        # Echte worker en signalen, met een gesimuleerde FTP-overdracht die
+        # na het eerste blok wacht. Het eerder opgeslagen origineel blijft intact.
+        code = """
+import contextlib, runpy, signal, sys, time
+from pathlib import Path
+import humax, library as lib
+from test_humax import Fake
+lib.DATA, lib.CONFIG = map(Path, sys.argv[2:])
+ftp = Fake()
+def transfer(cmd, callback, size):
+    callback(b'ab')
+    print('Blok ontvangen')
+    signal.pause()
+ftp.retrbinary = transfer
+humax.connect = lambda _: contextlib.nullcontext(ftp)
+time.sleep = lambda seconds: None
+runpy.run_module('worker', run_name='__main__')
+"""
+        for hard in (False, True):
+            task = server.SYNC_TASKS[0]
+            with subprocess.Popen([sys.executable, "-u", "-c", code, str(server.time.time()+30),
+                                   str(lib.DATA), str(lib.CONFIG)], stdout=subprocess.PIPE,
+                                  text=True) as proc, patch.object(server, "activity", task), \
+                 patch.object(server, "sync_process", proc):
+                try:
+                    self.assertTrue(any(line.strip() == "Blok ontvangen" for line in proc.stdout))
+                    part, = lib.DATA.rglob("*.humax-part")
+                    lib.index()
+                    self.assertTrue(part.exists())
+                    if hard:
+                        proc.kill()
+                    else:
+                        self.assertEqual(self.post("stop").status_code, 202)
+                    proc.wait(timeout=5)
+                    self.assertEqual(proc.returncode, -9 if hard else 2)
+                    self.assertEqual(part.exists(), hard)
+                    lib.index()
+                    self.assertFalse(part.exists())
+                    self.assertEqual(self.movie.read_bytes(), b"0123456789")
+                    self.assertFalse(list(lib.DATA.rglob("Film.ts")))
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+
+    def test_cleanup_only_recorder_parts(self):
+        folder = self.movie.parent
+        part = folder / ".recorder-abc12_34.humax-part"
+        part.write_bytes(b"unfinished")
+        keep = [folder / "eigendom.humax-part", folder / ".recorder-other.humax-part",
+                folder / ".recorder-12345678.humax-part.bak", lib.CONFIG / part.name,
+                lib.DATA / "@eaDir" / part.name, lib.DATA / ".hidden" / part.name]
+        for path in keep:
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"keep")
+        (lib.DATA / "link").symlink_to(lib.CONFIG, target_is_directory=True)
+        symlink = folder / ".recorder-11111111.humax-part"
+        symlink.symlink_to(self.movie)
+        hardlink = folder / ".recorder-22222222.humax-part"
+        hardlink.hardlink_to(self.movie)
+        lib.index()
+        self.assertFalse(part.exists())
+        self.assertTrue(symlink.is_symlink() and hardlink.exists())
+        self.assertTrue(all(path.read_bytes() == b"keep" for path in keep))
+        self.assertEqual(self.movie.read_bytes(), b"0123456789")
+        self.assertIn("Onvoltooide download opgeruimd", lib.events()[0]["message"])
+        part.touch()
+        with patch.object(lib.os, "geteuid", return_value=part.stat().st_uid+1):
+            lib.index()
+        self.assertTrue(part.exists())
 
     def test_worker_updates_one_recording(self):
         import json

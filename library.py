@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import time
 
 import humax
@@ -146,12 +147,27 @@ def scan_video(video):
     return meta
 
 
+def remove_part(directory, name):
+    """Alleen eigen, gewone tijdelijke bestanden, nooit tijdens een download."""
+    try:
+        with humax.sync_lock(DATA):
+            info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            if (stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                    and info.st_nlink == 1):
+                os.unlink(name, dir_fd=directory)
+                log(f"Onvoltooide download opgeruimd ({info.st_size / 1e6:.1f} MB).", "Opschoning")
+    except (BlockingIOError, FileNotFoundError):
+        pass  # Synchronisatie actief of het bestand is intussen verdwenen.
+    except (OSError, ValueError):
+        log("Tijdelijke download niet opgeruimd. Controleer het synchronisatieslot en de rechten.", "Systeem")
+
+
 def index():
     global _items, free_bytes
     found = {}
     conflicts = []
     with sc.locked(DATA):
-        for video in sc.videos(DATA):
+        for video in sc.videos(DATA, on_part=remove_part):
             try:
                 meta = scan_video(video)
                 if meta["id"] in found:

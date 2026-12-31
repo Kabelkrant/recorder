@@ -289,6 +289,18 @@ Recorder en controleer de rechten na het opslaan nogmaals.
    gebruikt Recorder de CPU. De aparte videotest controleert de beschikbare
    encoders zonder FTP-verbinding. Zie [Intel Quick Sync](README.md#intel-quick-sync).
 
+### Synchronisatie stoppen
+
+Tijdens een handmatige of geplande synchronisatie verandert **Nu synchroniseren**
+in **Synchronisatie stoppen**. Bevestig de vraag en wacht tot de knop weer
+**Nu synchroniseren** toont. In het logboek zie je hoe de ronde is geëindigd.
+Je kunt ook tijdens de wachttijd tussen de inventarisaties stoppen.
+
+Recorder bewaart voltooide downloads en laat de videowachtrij doorlopen.
+Het bestand dat nog werd overgedragen begint bij een volgende synchronisatie
+opnieuw, als het nog op de Humax staat. Een lokale schrijf- of opruimactie
+die al begonnen is mag eerst afronden. De planning blijft ingesteld.
+
 ## 5. Bewaren en herstellen
 
 ### Bestandsbeheer
@@ -317,6 +329,22 @@ onder `environment:`. Bestaande opnames blijven staan.
 - Verwijder je alle bijbehorende bestanden, dan verdwijnt de opname uit de
   bibliotheek bij de volgende scan. Staat ze nog op de Humax, dan wordt ze opnieuw opgehaald
   bij de volgende synchronisatie. Recorder houdt geen verwijderlijst bij.
+
+### Achtergebleven tijdelijke downloads
+
+Bij stoppen, een verbroken verbinding of het bereiken van de eindtijd
+verwijdert Recorder de tijdelijke download. Na een stroomstoring of een
+geforceerde containerstop kan die nog op schijf staan. Bij het opstarten,
+na een synchronisatie en bij **Vernieuw** controleert Recorder de mappen
+tijdens de gewone scan. Dit werkt ook voor restanten uit bèta 3.
+
+Recorder reserveert de namen `.recorder-xxxxxxxx.humax-part`, met acht
+kleine letters, cijfers of underscores. Alleen gewone bestanden met dat
+naamformaat, dezelfde eigenaar als het Recorder-proces en één harde koppeling
+komen in aanmerking. Bij een bezet synchronisatieslot blijft het bestand
+staan. Symbolische koppelingen en verborgen of speciale NAS-mappen worden
+overgeslagen. In **Logboek → Opschoning** staat hoeveel ruimte is vrijgemaakt.
+Dit staat los van automatisch verwijderen van opnames (`AUTO_DELETE`).
 
 ### Slaapstand van de NAS
 

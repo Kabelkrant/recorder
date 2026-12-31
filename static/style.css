@@ -21,7 +21,9 @@ nav .selected{color:var(--mint);border-color:currentColor}
 .accent{background:var(--mint);color:#08241d;border-color:transparent}
 .accent:hover{background:#88f5d9}
 button:disabled{opacity:.55;cursor:wait}
-#sync{margin-left:auto}
+#sync,#stop{margin-left:auto}
+#stop{color:#ffb6af;border-color:#a75050;background:#361f25}
+#stop:hover{background:#50272c}
 main{padding:26px 0 80px}
 .status,.line{justify-content:space-between;flex-wrap:wrap}
 .status,p,small,time{color:var(--dim);font-size:14px}
@@ -100,7 +102,7 @@ video{display:block;width:100%;max-height:60vh;margin-top:16px;background:black}
  nav{order:3;width:100%;height:52px;justify-content:space-between;gap:0}
  nav button{padding:6px}
  .brand{font-size:19px;gap:6px}
- #sync{padding:8px;gap:6px;font-size:13px}
+ #sync,#stop{padding:8px;gap:6px;font-size:13px}
  .columns{display:block}
  .tools>*{flex:1;min-width:0;max-width:100%}
  .tools .search{flex-basis:100%}

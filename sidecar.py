@@ -59,12 +59,15 @@ def save(path, data):
             temp.unlink(missing_ok=True)
 
 
-def videos(root):
+def videos(root, on_part=None):
     def failed(error):
         raise error
-    for folder, dirs, names in os.walk(root, onerror=failed):
+    for folder, dirs, names, fd in os.fwalk(root, onerror=failed):
         dirs[:] = [d for d in dirs if not d.startswith((".", "#", "@"))]
         for name in names:
+            if on_part and re.fullmatch(r"\.recorder-[a-z0-9_]{8}\.humax-part", name):
+                on_part(fd, name)
+                continue
             path = Path(folder) / name
             if (not name.startswith(".") and path.suffix.lower() == ".ts"
                     and not path.is_symlink() and path.is_file()):

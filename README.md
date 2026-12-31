@@ -17,7 +17,9 @@ maakt automatisch een lichte MP4-versie voor de browser.
 
 ## Functies
 
-- Meerdere dagelijkse tijdvakken of handmatig synchroniseren.
+- Meerdere dagelijkse tijdvakken of handmatig synchroniseren. Met
+  **Synchronisatie stoppen** onderbreek je de overdracht terwijl de
+  webinterface en de videowachtrij blijven draaien.
 - Compacte opnamelijst met miniaturen, tijd, datum, speelduur en bestandsgrootte.
 - Opnames zoeken, sorteren, filteren, afspelen en vergrendelen.
 - H.264 op 360p met AAC, miniaturen en optionele Intel Quick Sync-encoding.
@@ -167,7 +169,9 @@ en één videoconversie tegelijk.
 
 Recorder leest de volledige bibliotheek bij het starten en na een synchronisatie.
 Heb je zelf bestanden aangepast? Klik boven de opnames op **Vernieuw** om
-alleen de lokale mappen opnieuw te lezen. Er is geen periodieke scan, zodat
+alleen de lokale mappen opnieuw te lezen. Bij deze scans ruimt Recorder ook
+eigen tijdelijke `.humax-part`-bestanden van afgebroken downloads op.
+Er is geen periodieke scan, zodat
 de NAS-schijven in rust kunnen gaan. Zie [bestandsbeheer en herstel](INSTALLATIE.md#5-bewaren-en-herstellen).
 
 ## Instellingen
