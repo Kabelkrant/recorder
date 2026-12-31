@@ -23,6 +23,27 @@ def simulate(req_route):
         req_route.fulfill(status=res.status_code, headers=dict(res.headers), body=res.data)
 
 
+def check_dialogs(browser, fallback):
+    page = browser.new_page(has_touch=True, viewport={"width":375,"height":810})
+    page.route("**/*", simulate)
+    if fallback:
+        page.add_init_script("delete HTMLDialogElement.prototype.closedBy")
+    page.goto(test.address)
+    for selector, opener in (("#information",".info"),("#player",".open-recording")):
+        dialog = page.locator(selector)
+        button = page.locator(".recording").first.locator(opener)
+        for click in (page.mouse.click,page.touchscreen.tap):
+            button.click()
+            expect(dialog).to_be_visible()
+            box = dialog.bounding_box()
+            click(box["x"]+12,box["y"]+12)
+            expect(dialog).to_be_visible()
+            click(2,2)
+            expect(dialog).to_be_hidden()
+            expect(button).to_be_focused()
+    page.close()
+
+
 if __name__ == "__main__":
     test = ContainerTests()
     test.setUp()
@@ -134,6 +155,8 @@ if __name__ == "__main__":
             assert "In wachtrij" in rows.last.inner_text()
             assert "360p" not in page.inner_text("#recordings")
             expect(rows.locator(".info")).to_have_count(2)
+            check_dialogs(browser, fallback=False)
+            check_dialogs(browser, fallback=True)
             dialog = page.locator("#information")
             rows.first.locator(".info").click()
             expect(dialog).to_be_visible()

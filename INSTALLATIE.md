@@ -353,7 +353,8 @@ achterlopen op het conversiepercentage. Bij een onbekende speelduur groeit
 de balk met de beschikbare video en staat er rechts `–:–`.
 
 Haal je de conversie in, dan wacht de speler en gaat hij verder zodra er
-meer beeld is. Sluiten van het venster stopt de conversie niet. Na de
+meer beeld is. Sluit de speler met **Esc**, het kruisje of door buiten het
+venster te klikken of te tikken. De conversie gaat dan door. Na de
 conversie blijft dezelfde HLS-stream open. De bediening, afspeelpositie
 en een eventuele pauze blijven behouden. Ook als je de opname later opent,
 gebruik je dezelfde afspeelbalk.
@@ -443,7 +444,8 @@ datum om ook het jaar te zien. Tot de conversie klaar is, gebruikt Recorder
 de opnameduur uit de `.hmt` als die beschikbaar is.
 
 Klik rechts bij een opname op **ⓘ**. Gebruik de tabbladen of de pijltjes
-**←** en **→**. Sluit het venster met **Esc** of het kruisje.
+**←** en **→**. Sluit het venster met **Esc**, het kruisje of door buiten
+het venster te klikken of te tikken.
 
 - **Programma** toont voor zover beschikbaar de titel, zender, het genre,
   de beschrijving en de geplande en werkelijke opnametijden. Recorder leest

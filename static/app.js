@@ -542,6 +542,26 @@ $("videoOptions").onsubmit=async e=>{
   if (!Object.keys(edits).length) return toast("Geen wijzigingen");
   if (await post("video",edits)) toast("Opgeslagen voor de volgende conversie");
 };
+for (const dialog of [$("player"), $("information")]) {
+  if ("closedBy" in dialog) {
+    dialog.closedBy = "any";
+    continue;
+  }
+  // Oudere browsers: sluit alleen als de klik buiten het venster begint én eindigt.
+  const outside = event => {
+    if (event.target!==dialog) return false;
+    const {left,right,top,bottom} = dialog.getBoundingClientRect();
+    return event.clientX<left || event.clientX>=right || event.clientY<top || event.clientY>=bottom;
+  };
+  let startedOutside = false;
+  dialog.addEventListener("pointerdown", event => {
+    startedOutside = event.isPrimary && event.button===0 && outside(event);
+  });
+  dialog.addEventListener("click", event => {
+    if (startedOutside && outside(event)) dialog.close();
+    startedOutside = false;
+  });
+}
 $("close").onclick=()=>$("player").close();
 $("player").onclose=()=>{ if (!$("player").open) closePlayer(); };
 $("retry").onclick=async()=>{ if (await post(`items/${current.id}/retry`)) $("player").close(); };
