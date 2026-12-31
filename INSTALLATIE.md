@@ -364,8 +364,11 @@ Klik rechts bij een opname op **ⓘ**. Gebruik de tabbladen of de pijltjes
   de beschrijving en de geplande en werkelijke opnametijden. Recorder leest
   deze uit de gelijknamige `.hmt` van de iHDR-5200C (formaat `0x0111`).
   Een opname kan eerder beginnen en langer doorlopen dan de uitzending.
-  De tijden volgen de tijdzone van Recorder. De titel en datum in de lijst
-  blijven gebaseerd op de bestandsnaam.
+  De tijden volgen de tijdzone van Recorder. De lijst gebruikt **Geplande start**
+  voor de tijd, datum en sortering. Zonder gidsinformatie zie je de opnametijd.
+  De geplande start komt uit de programmagids en kan bij uitloop afwijken
+  van het daadwerkelijke begin. De titel, speelduur en mapindeling blijven
+  ongewijzigd.
 - **Media** toont de analyse van de originele `.ts`, met onder meer
   bestandsgrootte, speelduur, codec, resolutie, framerate, beeldverhouding,
   beeldopbouw, bitrate, geluidssporen en ondertiteling als die bekend zijn.

@@ -75,13 +75,16 @@ function showTechnical(panel, data, item, proxy) {
   if (!info.video) panel.append(node("p","De technische gegevens konden niet worden gelezen."));
 }
 
+let infoRequest;
 function showInformation(item) {
   const dialog = $("information");
   const kinds = ["program","media","proxy"];
   $("infoTitle").textContent = item.title;
   $("infoClose").onclick = () => dialog.close();
-  const controller = new AbortController();
-  dialog.addEventListener("close", () => controller.abort(), {once:true});
+  infoRequest?.abort();
+  const controller = infoRequest = new AbortController();
+  // Een eerder close-event kan pas na het openen van de volgende opname aankomen.
+  dialog.onclose = () => { if (!dialog.open) controller.abort(); };
   let loading = Promise.resolve();
 
   async function load(kind, panel) {

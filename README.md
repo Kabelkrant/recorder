@@ -208,6 +208,10 @@ de NAS-schijven in rust kunnen gaan. Zie [bestandsbeheer en herstel](INSTALLATIE
 
 ### Opname-informatie
 
+De opnamelijst toont en sorteert op de geplande start uit de programmagids.
+Ontbreekt die, dan gebruikt Recorder de opnametijd. De werkelijke start van
+de opname staat bij **ⓘ → Programma** als de Humax die heeft opgeslagen.
+
 Klik in **Opnames** rechts op het **ⓘ** bij een opname. **Programma** toont
 de beschikbare gidsinformatie uit de gelijknamige `.hmt`. **Media** toont
 de eigenschappen van de originele `.ts` en **Proxy** die van de `.mp4`,

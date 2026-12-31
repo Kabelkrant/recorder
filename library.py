@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import stat
 import time
+from zoneinfo import ZoneInfo
 
 import hmt
 import humax
@@ -149,9 +150,16 @@ def managed_rows():
 
 def overview():
     keys = ("id", "title", "recorded", "size", "locked", "missing", "proxy", "codec", "duration", "poster")
-    items = [{**{k: r[k] for k in keys}, "managed": bool(r["source"]), "pipeline": r.get("pipeline")}
-             for r in _items.copy().values()]
-    return sorted(items, key=lambda r: r["recorded"], reverse=True)
+    zone = ZoneInfo(options()["timezone"])
+    items = []
+    for r in _items.copy().values():
+        item = {**{k: r[k] for k in keys}, "managed": bool(r["source"]), "pipeline": r.get("pipeline")}
+        scheduled = program_fields(r).get("scheduled")
+        if hmt.valid_time(scheduled):
+            # Zelfde lokale ISO-formaat als de opnametijd uit de bestandsnaam.
+            item["scheduledLocal"] = datetime.fromtimestamp(scheduled, zone).replace(tzinfo=None).isoformat()
+        items.append(item)
+    return sorted(items, key=lambda r: r.get("scheduledLocal", r["recorded"]), reverse=True)
 
 
 def enrich_program(video, meta):
@@ -173,9 +181,14 @@ def enrich_program(video, meta):
         return meta.pop("program", None) is not None
 
 
+def program_fields(row):
+    entry = row.get("program")
+    fields = entry.get("fields") if isinstance(entry, dict) else None
+    return fields if isinstance(fields, dict) else {}
+
+
 def program(number):
-    entry = _items[number].get("program")
-    return entry.get("fields", {}) if isinstance(entry, dict) else {}
+    return program_fields(_items[number])
 
 
 def scan_video(video):

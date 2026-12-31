@@ -109,6 +109,31 @@ class ContainerTests(unittest.TestCase):
         for kind in ("program", "media", "proxy"):
             self.assertEqual(self.get(f"/api/items/{self.number}/info/{kind}").status_code, 401)
 
+    def test_scheduled_start_across_midnight(self):
+        film = lib.DATA / "Nachtfilm_20261230_2358.ts"
+        film.write_bytes(b"test")
+        data = hmt_example()
+        data[0x420:0x424] = (1798671660).to_bytes(4, "little")  # 00:01 in Amsterdam
+        film.with_suffix(".hmt").write_bytes(data)
+        (lib.DATA / "Nieuws_20261230_2359.ts").write_bytes(b"test")
+        lib.index()
+        with patch.object(sc, "read", side_effect=AssertionError), patch.object(lib.hmt, "read", side_effect=AssertionError):
+            first, second, _ = self.get().json["items"]
+        self.assertEqual(first["title"], "Nachtfilm")
+        self.assertEqual(first["scheduledLocal"], "2026-12-31T00:01:00")
+        self.assertEqual(first["recorded"], "2026-12-30T23:58:00")
+        self.assertEqual(second["title"], "Nieuws")
+        self.assertNotIn("scheduledLocal", second)
+        with patch.dict(pref.OVERRIDES, timezone="UTC"):
+            self.assertEqual(lib.overview()[1]["scheduledLocal"], "2026-12-30T23:01:00")
+        data[0x420:0x424] = bytes(4)
+        film.with_suffix(".hmt").write_bytes(data + b"\0")
+        lib.index()
+        news, film_item, _ = lib.overview()
+        self.assertEqual(news["title"], "Nieuws")
+        self.assertNotIn("scheduledLocal", film_item)
+        self.assertEqual(film_item["recorded"], first["recorded"])
+
     def test_existing_media_analysis(self):
         api = f"/api/items/{self.number}/info/"
         self.assertEqual(self.get(api+"proxy").status_code, 404)

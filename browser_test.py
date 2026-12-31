@@ -63,6 +63,20 @@ if __name__ == "__main__":
             rows = page.locator("#recordings > li")
             expect(rows.first.locator("img")).to_have_js_property("naturalWidth",160)
             assert rows.count() == 2
+            planned = rows.first.locator(".recording-meta > time")
+            expect(planned).to_have_attribute("title", "Geplande start")
+            expect(planned.locator("span")).to_have_text(["22:00", "29-12-2026"])
+            expect(rows.last.locator(".recording-meta > time span")).to_have_text(["12:00", "29-12-2026"])
+            # Een andere opname valt tussen de gids- en de bestandsdatum.
+            server.watch.pending["b"*32] = {"id":"b"*32,"title":"Later","recorded":"2026-12-29T23:00:00",
+                                            "size":1000,"remote":"growing"}
+            page.evaluate("refresh()")
+            expect(rows.first.locator(".recording-title")).to_have_text("Later")
+            page.select_option("#sort", "old")
+            expect(rows.last.locator(".recording-title")).to_have_text("Later")
+            server.watch.pending.clear()
+            page.evaluate("refresh()")
+            page.select_option("#sort", "new")
             assert "120 min" in rows.first.inner_text()
             assert "In wachtrij" in rows.last.inner_text()
             assert "360p" not in page.inner_text("#recordings")
@@ -90,6 +104,14 @@ if __name__ == "__main__":
             expect(panel).to_contain_text("Geen leesbare programmagegevens")
             page.click("#proxyTab")
             expect(panel).to_contain_text("wachtrij")
+            page.click("#infoClose")
+            page.evaluate("""() => {
+                const buttons = document.querySelectorAll('.recording .info');
+                buttons[0].click();
+                document.getElementById('information').close();
+                buttons[1].click();
+            }""")
+            expect(panel).to_contain_text("Geen leesbare programmagegevens")
             page.click("#infoClose")
             page.set_viewport_size({"width":1280,"height":810})
             converting = lib.claim()

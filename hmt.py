@@ -51,6 +51,10 @@ def description(data, event):
     return "".join(parts).strip()
 
 
+def valid_time(value):
+    return type(value) is int and 946684800 <= value < 4102444800
+
+
 def parse(data):
     if len(data) < 0x668 or data[:2] != b"\x11\x01":
         return {}
@@ -79,10 +83,10 @@ def parse(data):
         "genre": GENRES.get(data[0x43C] >> 4),
         "summary": short if short and short != synopsis else None,
         "description": synopsis,
-        "start": start if 946684800 <= start < 4102444800 else None,
+        "start": start if valid_time(start) else None,
         "end": end if start and 0 < end-start <= 604800 else None,
         "duration": duration if duration <= 604800 else None,
-        "scheduled": scheduled if 946684800 <= scheduled < 4102444800 else None,
+        "scheduled": scheduled if valid_time(scheduled) else None,
         "scheduledDuration": length if length <= 604800 else None,
     }
     return {key: value for key, value in result.items() if value}

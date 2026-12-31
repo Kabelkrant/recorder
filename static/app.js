@@ -134,6 +134,10 @@ function show(item) {
 const recordingTime = new Intl.DateTimeFormat("nl-NL",{hour:"2-digit",minute:"2-digit"});
 const recordingDate = new Intl.DateTimeFormat("nl-NL",{day:"2-digit",month:"2-digit",year:"numeric"});
 
+function listStart(item) {
+  return item.scheduledLocal || item.recorded;
+}
+
 function recordingRow(item) {
   const el = node("li", undefined, "recording");
   el.dataset.id = item.id;
@@ -173,10 +177,12 @@ function recordingRow(item) {
   const meta = node("span", undefined, "recording-meta");
   meta.id = "meta-"+item.id;
   open.setAttribute("aria-describedby", meta.id);
-  const date = new Date(item.recorded);
+  const start = listStart(item);
   const when = node("time");
-  when.append(node("span",recordingTime.format(date)),node("span",recordingDate.format(date)));
-  when.dateTime = item.recorded;
+  // Beide tijden zijn al lokaal voor de recorder, ook in een andere browsertijdzone.
+  when.append(node("span",start.slice(11,16)),node("span",start.slice(0,10).split("-").reverse().join("-")));
+  when.dateTime = start;
+  when.title = item.scheduledLocal ? "Geplande start" : "Opnametijd";
   meta.append(when);
   if (ready) {
     const duration = item.duration<60 ? Math.max(1,Math.round(item.duration))+" sec" : Math.ceil(item.duration/60)+" min";
@@ -248,7 +254,7 @@ function render() {
   const filters = {all:()=>true, locked:i=>i.locked, missing:i=>i.missing, ready:i=>i.proxy==="klaar",
     active:i=>i.proxy==="bezig" || i.remote || i.id===state.download?.id,
     error:i=>i.proxy==="fout", pending:i=>["bezig","wachtrij"].includes(i.proxy)};
-  const sorts = {new:(a,b)=>b.recorded.localeCompare(a.recorded),old:(a,b)=>a.recorded.localeCompare(b.recorded),
+  const sorts = {new:(a,b)=>listStart(b).localeCompare(listStart(a)),old:(a,b)=>listStart(a).localeCompare(listStart(b)),
     title:(a,b)=>a.title.localeCompare(b.title,"nl"),size:(a,b)=>b.size-a.size};
   const job=state.download;
   const byId=new Map(state.items.map(i=>[i.id,i]));
