@@ -357,7 +357,16 @@ eerdere pogingen en het maken van de miniatuur.
 
 ### Synchronisatie en pauzeren
 
-**Nu controleren** haalt één FTP-lijst op. Bij de eerste meting staat
+De knop in de menubalk volgt **Instellingen → Algemeen → Synchronisatie**:
+
+- **Automatisch controleren aan:** kies **Synchronisatie pauzeren** om de
+  lopende ronde en volgende controles te stoppen. De knop verandert in
+  **Synchronisatie hervatten**. De pauze blijft na een herstart gelden.
+- **Automatisch controleren uit:** kies **Nu synchroniseren** voor één
+  FTP-meting en het downloaden van stabiele opnames. Tijdens de ronde
+  kun je met dezelfde knop de **Synchronisatie stoppen**.
+
+Bij de eerste meting staat
 **Stabiliteit controleren** naast nieuwe opnames. Groeit de `.ts`, dan zie
 je **Wordt opgenomen**. Elke wijziging in omvang, tijd of bijbestanden
 laat de telling voor die opname opnieuw beginnen. Bij een interval van
@@ -372,11 +381,6 @@ onderbreekt de reeks. De metingen staan alleen in het geheugen. Een
 herstart of hervatting begint met een nieuwe meting. De actuele status
 en eventuele FTP-fout staan boven de opnames. Het logboek vermeldt
 voltooide downloads, geen controlepogingen of herhaalde verbindingsfouten.
-
-**Synchronisatie stoppen** beëindigt alleen de lopende ronde. Met
-**Synchronisatie pauzeren** stop je ook toekomstige controles, tot je
-**Synchronisatie hervatten** kiest. De pauze blijft na een herstart gelden.
-Wil je alleen handmatig meten, zet dan **Automatisch controleren** uit.
 
 Recorder bewaart voltooide downloads en laat de videowachtrij doorlopen.
 Het bestand dat nog werd overgedragen begint bij een volgende synchronisatie

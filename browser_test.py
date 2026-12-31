@@ -26,6 +26,7 @@ if __name__ == "__main__":
     test = ContainerTests()
     test.setUp()
     pref.OVERRIDES, pref.LOCKS = pref.environment({"HUMAX_PORT":"2121","WEB_BIND":"127.0.0.1"})
+    test.post("options",{"host":"192.168.1.50", "pin":str(secrets.randbelow(10000)).zfill(4)})
     test.post("logout")
     errors = []
     try:
@@ -46,6 +47,10 @@ if __name__ == "__main__":
             page.goto(test.address)
             page.fill("#code", (lib.CONFIG / "toegangscode.txt").read_text().strip())
             page.click("form button")
+            sync = page.locator("header .bar > button")
+            expect(sync).to_have_count(1)
+            expect(sync).to_have_accessible_name("Synchronisatie pauzeren")
+            expect(page.locator(".status button")).to_have_count(0)
             with page.expect_response("**/api/start/scan") as scan:
                 page.get_by_role("button", name="Vernieuw", exact=True).click()
             assert scan.value.status == 202
@@ -94,10 +99,10 @@ if __name__ == "__main__":
             expect(download.locator("progress")).to_have_js_property("value",50)
             assert conversion.locator("progress").evaluate("p=>p.value") == 48
             assert page.evaluate("beforeUpdate===document.activeElement && beforeUpdate.parentNode.classList.contains('incoming')")
-            stop = page.get_by_role("button", name="Synchronisatie stoppen")
-            assert stop.is_visible() and not page.locator("#sync").is_visible()
-            for width in (1280, 1001, 768, 375, 320):
+            expect(sync).to_have_accessible_name("Synchronisatie pauzeren")
+            for width in (1280, 1001, 801, 768, 421, 390, 375, 320):
                 page.set_viewport_size({"width":width,"height":810})
+                assert sync.bounding_box()["y"] < page.locator(".brand").bounding_box()["y"] + 20
                 first, second = rows.first.bounding_box(), rows.last.bounding_box()
                 thumb = rows.first.locator(".thumbnail").bounding_box()
                 title = rows.first.locator(".recording-title").bounding_box()
@@ -115,13 +120,14 @@ if __name__ == "__main__":
             page.evaluate("refresh()")
             assert rows.count()==2
             page.once("dialog", lambda dialog: dialog.dismiss())
-            stop.click()
+            sync.click()
             assert server.activity == server.SYNC_TASKS[1]
             page.once("dialog", lambda dialog: dialog.accept())
-            with page.expect_response("**/api/stop") as stopped:
-                stop.click()
+            with page.expect_response("**/api/pause") as stopped:
+                sync.click()
             assert stopped.value.status == 202
-            page.wait_for_selector("#stop:disabled")
+            expect(sync).to_have_accessible_name("Synchronisatie hervatten")
+            expect(sync).to_be_disabled()
             server.activity = None
             server.worker_line(lib.DOWNLOADING + "null")
             page.evaluate("refresh()")
@@ -132,8 +138,10 @@ if __name__ == "__main__":
             assert not rows.count() and page.locator("#jobs").is_hidden()
             page.select_option("#filter", "all")
             assert rows.count()==2 and "Conversie mislukt" in rows.last.inner_text()
-            assert page.locator("#sync").is_enabled() and page.locator("#stop").is_hidden()
-            test.post("options",{"host":"192.168.1.50", "pin":str(secrets.randbelow(10000)).zfill(4)})
+            expect(sync).to_be_enabled()
+            with page.expect_response("**/api/resume"):
+                sync.click()
+            expect(sync).to_have_accessible_name("Synchronisatie pauzeren")
             server.watch.online = True
             server.watch.due = server.time.monotonic()+180
             server.watch.pending[job["id"]] = {**job,"remote":"growing"}
@@ -142,15 +150,10 @@ if __name__ == "__main__":
             assert "Wordt opgenomen" in rows.first.inner_text() and rows.count()==3
             assert not rows.first.locator("button").count()
             assert page.evaluate("document.body.scrollWidth") <= 375
-            page.click("#pause")
+            sync.click()
             expect(page.locator("#activity")).to_contain_text("gepauzeerd")
-            assert page.locator("#sync").is_disabled() and rows.count()==2
-            page.click("#pause")
-            expect(page.locator("#sync")).to_be_enabled()
-            with patch.object(humax, "connect", side_effect=ConnectionRefusedError):
-                page.click("#sync")
-                page.evaluate("refresh()")
-                expect(page.locator("#activity")).to_contain_text("Humax offline",timeout=7000)
+            expect(sync).to_have_accessible_name("Synchronisatie hervatten")
+            assert rows.count()==2
             page.set_viewport_size({"width":1280,"height":810})
             rows.first.locator(".lock").click()
             page.wait_for_selector(".locked")
@@ -185,6 +188,25 @@ if __name__ == "__main__":
                 page.click("text=Wijzigingen opslaan")
             page.wait_for_selector("#toast")
             assert not lib.options()["automatic"]
+            expect(sync).to_have_accessible_name("Nu synchroniseren")
+            expect(sync).to_be_enabled()
+            expect(page.locator("#activity")).to_contain_text("Handmatig")
+            with patch.object(humax, "connect", side_effect=ConnectionRefusedError):
+                with page.expect_response("**/api/start/sync") as started:
+                    sync.click()
+                assert started.value.status==202
+                page.evaluate("refresh()")
+                expect(page.locator("#activity")).to_contain_text("Humax offline",timeout=7000)
+            server.activity = server.SYNC_TASKS[0]
+            page.evaluate("refresh()")
+            expect(sync).to_have_accessible_name("Synchronisatie stoppen")
+            page.once("dialog", lambda dialog: dialog.accept())
+            with page.expect_response("**/api/stop") as stopped:
+                sync.click()
+            assert stopped.value.status == 202
+            server.activity = None
+            page.evaluate("refresh()")
+            expect(sync).to_have_accessible_name("Nu synchroniseren")
             assert lib.options()["stableChecks"]==3 and lib.options()["connectTimeout"]==6
             assert lib.options()["layout"] == "YYYY/MM/DD"
             assert lib.options()["interval"] == 4 and lib.options()["days"] == 20

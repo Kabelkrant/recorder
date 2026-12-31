@@ -17,7 +17,7 @@ maakt automatisch een lichte MP4-versie voor de browser.
 ## Functies
 
 - Iedere drie minuten controleren op nieuwe en groeiende opnames. Je kunt
-  het interval wijzigen, direct controleren en de synchronisatie pauzeren.
+  het interval wijzigen, de synchronisatie pauzeren of handmatig synchroniseren.
   Een uitgeschakelde Humax veroorzaakt geen logboekmeldingen.
 - Compacte opnamelijst met miniaturen, tijd, datum, speelduur en bestandsgrootte.
 - Opnames zoeken, sorteren, filteren, afspelen en vergrendelen.
@@ -81,7 +81,8 @@ Open `http://192.168.1.20:8045` met je eigen serveradres. Log in met
 de automatisch aangemaakte code uit `config/toegangscode.txt`. Vul de
 FTP-pincode van de tuner apart in bij **Instellingen → Algemeen**.
 Zet de Humax aan. Recorder controleert automatisch zodra alles is ingesteld.
-Met **Nu controleren** vraag je direct één nieuwe meting aan.
+In de menubalk kun je de synchronisatie pauzeren en hervatten. Zet je
+**Automatisch controleren** uit, dan verschijnt daar **Nu synchroniseren**.
 
 **Synology:** gebruik hetzelfde bestand via **Container Manager → Project →
 Maken**. Controleer de [maprechten en extra groepen](INSTALLATIE.md#maprechten-en-extra-groepen):

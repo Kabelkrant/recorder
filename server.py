@@ -132,6 +132,12 @@ def progress():
     return jsonify(download=download_status(), conversion=media.progress())
 
 
+def sync_paused(opts=None):
+    # Een opgeslagen pauze mag handmatig synchroniseren niet blokkeren,
+    # ook niet als AUTO_SYNC via Compose is uitgezet.
+    return bool(lib.get("paused") and (opts or lib.options())["automatic"])
+
+
 @app.get("/api")
 def overview():
     items = lib.overview()
@@ -145,7 +151,7 @@ def overview():
     running = app.config.get("LISTENER", pref.listener(opts))
     task = activity
     return jsonify(items=items, activity=task, can_stop=task in SYNC_TASKS, stopping=task == STOPPING,
-                   tuner=watch.status(opts["automatic"] and lib.configured(opts), lib.get("paused", False)),
+                   tuner=watch.status(opts["automatic"] and lib.configured(opts), sync_paused(opts)),
                    configured=lib.configured(opts),
                    options=opts, sources=sources, locked=pref.LOCKS, pin_set=pin_set,
                    restart=running != pref.listener(opts),
@@ -223,7 +229,10 @@ def settings():
         if pin:
             save_private("ftp.json", json.dumps(["HumaxFTP", pin]))
         lib.refresh_pin()
-        lib.put("options", stored | body)
+        updates = {"options": stored | body}
+        if body.get("automatic") is False:
+            updates["paused"] = False
+        lib.put_many(updates)
         if pin or body.keys() & {"host", "ftpPort", "interval", "automatic", "connectTimeout", "stableChecks"}:
             watch = monitor.Monitor()
         if "timezone" in body:
@@ -369,9 +378,9 @@ def worker_line(line):
 
 def check_tuner():
     global activity, sync_process, download
-    if activity == STOPPING or lib.get("paused"):
-        return
     opts = lib.options()
+    if activity == STOPPING or sync_paused(opts):
+        return
     queue = watch.check(opts, lambda: activity == STOPPING)
     if not queue or activity == STOPPING:
         return
@@ -380,7 +389,7 @@ def check_tuner():
     payload = json.dumps({"queue": queue, "next": watch.due if opts["automatic"] else None})
     cmd = [sys.executable, "-u", str(Path(__file__).with_name("worker.py"))]
     with sync_guard:
-        if activity == STOPPING or lib.get("paused"):
+        if activity == STOPPING or sync_paused(opts):
             return
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True)
@@ -442,7 +451,7 @@ def execute(kind):
         if kind == "Prestatietest":
             video_guard.release()
         with sync_guard:
-            if kind in SYNC_TASKS and (activity == STOPPING or lib.get("paused")):
+            if kind in SYNC_TASKS and (activity == STOPPING or sync_paused()):
                 watch.reset_samples()
             sync_process = None
             download = None
@@ -458,7 +467,7 @@ def launch(kind):
         busy.release()
         return False
     with sync_guard:
-        if kind in SYNC_TASKS and (lib.get("paused") or
+        if kind in SYNC_TASKS and (sync_paused() or
                                   (kind == SYNC_TASKS[1] and not lib.options()["automatic"])):
             busy.release()
             return False
@@ -473,6 +482,8 @@ def stop_sync():
     global activity
     with sync_guard:
         if request.path == "/api/pause":
+            if not lib.options()["automatic"]:
+                abort(409, "Automatisch controleren staat uit.")
             lib.put("paused", True)
             if activity not in SYNC_TASKS:
                 return "", 204
@@ -507,7 +518,7 @@ def manual(kind):
     opts = lib.options()
     if kind == "sync" and not lib.configured(opts):
         return "Stel eerst het Humax-adres en de FTP-pincode in.", 400
-    if kind == "sync" and lib.get("paused"):
+    if kind == "sync" and sync_paused(opts):
         return "Hervat eerst de synchronisatie.", 409
     if not launch(tasks[kind]):
         return "Er loopt al een taak of conversie.", 409

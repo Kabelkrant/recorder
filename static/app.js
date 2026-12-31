@@ -286,6 +286,26 @@ function render() {
   $("setup").hidden = !!library.length || state.configured;
 }
 
+const syncActions={
+  pause:["Synchronisatie pauzeren","M6 5h4v14H6zM14 5h4v14h-4z"],
+  resume:["Synchronisatie hervatten","M7 4l12 8-12 8z"],
+  "start/sync":["Nu synchroniseren","M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 15 3M4 13a8 8 0 0 0 15 3"],
+  stop:["Synchronisatie stoppen","M5 5h14v14H5z"]
+};
+
+function syncButton() {
+  const button=$("sync");
+  const action=state.options.automatic
+    ? (state.tuner.paused ? "resume" : "pause")
+    : (state.can_stop || state.stopping ? "stop" : "start/sync");
+  const [label,icon]=syncActions[action];
+  button.dataset.action=action;
+  button.querySelector("span").textContent=label;
+  button.querySelector("path").setAttribute("d",icon);
+  button.disabled=state.stopping || (action==="start/sync" && !!state.activity);
+  button.hidden=false;
+}
+
 function tunerStatus() {
   const t=state.tuner;
   const parts=[];
@@ -392,15 +412,8 @@ async function refresh() {
     summary();
     performanceResult();
     $("pin").placeholder=state.pin_set ? "Ingesteld" : "Vier cijfers";
-    $("scan").disabled=$("sync").disabled=$("diagnose").disabled=$("videoTest").disabled=!!state.activity;
-    $("sync").hidden=state.can_stop || state.stopping;
-    $("sync").disabled ||= state.tuner.paused;
-    $("pause").hidden=!state.configured && !state.tuner.paused;
-    $("pause").disabled=state.stopping;
-    $("pause").textContent=state.tuner.paused ? "Synchronisatie hervatten" : "Synchronisatie pauzeren";
-    $("stop").hidden=!$("sync").hidden;
-    $("stop").disabled=state.stopping;
-    $("stop").querySelector("span").textContent=state.stopping ? "Stoppen…" : "Synchronisatie stoppen";
+    $("scan").disabled=$("diagnose").disabled=$("videoTest").disabled=!!state.activity;
+    syncButton();
     $("device").textContent=state.qsv ? "Renderapparaat toegankelijk. Controleer de werking met de videotest." :
       "Geen toegang tot /dev/dri/renderD128. Bij verplichte hardware kan Recorder geen nieuwe proxy maken.";
     $("videoResult").textContent=state.activity==="Videotest" ? "Test loopt…" : state.video_test ?
@@ -422,16 +435,14 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>openTab(b.datas
 for (const id of ["filter","sort","search"]) $(id).oninput=render;
 $("category").oninput=$("logsearch").oninput=logs;
 $("setup").onclick=()=>openTab("settings");
-$("sync").onclick=()=>post("start/sync");
-$("pause").onclick=()=>{
-  if (!state.tuner.paused && state.can_stop &&
+$("sync").onclick=async()=>{
+  const action=$("sync").dataset.action;
+  if (action==="pause" && state.can_stop &&
       !confirm("Pauzeren? Een lopende download wordt afgebroken en begint na hervatten opnieuw. Videoconversies gaan door.")) return;
-  post(state.tuner.paused ? "resume" : "pause");
-};
-$("stop").onclick=async()=>{
-  if (!confirm("Synchronisatie stoppen? De lopende download gaat verloren en begint de volgende keer opnieuw. Voltooide opnames blijven bewaard en videoconversies gaan door.")) return;
-  $("stop").disabled=true;
-  if (!await post("stop")) await refresh();
+  if (action==="stop" &&
+      !confirm("Synchronisatie stoppen? De lopende download gaat verloren en begint de volgende keer opnieuw. Voltooide opnames blijven bewaard en videoconversies gaan door.")) return;
+  $("sync").disabled=true;
+  if (!await post(action)) await refresh();
 };
 $("scan").onclick=async()=>{
   $("scan").disabled=true;

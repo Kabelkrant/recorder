@@ -792,6 +792,25 @@ runpy.run_module('worker', run_name='__main__')
         for bad in ({"windows":[]}, {"automatic":1}, {"interval":0}, {"stableChecks":1}, {"connectTimeout":61}):
             self.assertEqual(self.post("options",bad).status_code,400)
 
+    def test_manual_sync_after_pause(self):
+        opts = {"host":"192.168.1.50", "pin":str(secrets.randbelow(10000)).zfill(4)}
+        self.assertEqual(self.post("options",opts).status_code,204)
+        self.assertEqual(self.post("pause").status_code,204)
+        self.assertEqual(self.post("options",{"automatic":False}).status_code,204)
+        self.assertFalse(lib.get("paused"))
+        self.assertEqual(self.post("options",{"automatic":True}).status_code,204)
+        self.assertFalse(self.get().json["tuner"]["paused"])
+        self.assertEqual(self.post("pause").status_code,204)
+        pref.OVERRIDES, pref.LOCKS = pref.environment({"AUTO_SYNC":"false"})
+        self.assertFalse(self.get().json["tuner"]["paused"])
+        self.assertEqual(self.post("pause").status_code,409)
+        with patch.object(humax,"connect"), patch.object(humax,"scan",return_value=self.other) as scan:
+            self.assertEqual(self.post("start/sync").status_code,202)
+            self.assertTrue(server.busy.acquire(timeout=3))
+            server.busy.release()
+            scan.assert_called_once()
+            self.assertEqual(len(self.get().json["tuner"]["pending"]),1)
+
     def test_explicit_old_schedule_requires_opt_in(self):
         for windows in ([], [["01:00","02:00"]]):
             lib.put("options", {"windows":windows,"minutes":30})

@@ -17,14 +17,12 @@
       <button data-tab="logs">Logboek</button>
       <button data-tab="settings">Instellingen</button>
     </nav>
-    <button class="accent" id="sync"><svg viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 15 3M4 13a8 8 0 0 0 15 3"/></svg><span>Nu controleren</span></button>
-    <button id="stop" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg><span>Synchronisatie stoppen</span></button>
+    <button class="accent" id="sync" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg><span></span></button>
   </div>
 </header>
 <main>
   <div class="status">
     <span id="activity"></span>
-    <button id="pause" hidden>Synchronisatie pauzeren</button>
     <span id="jobs" hidden></span><span id="disk"></span>
   </div>
   <section id="library">
@@ -116,7 +114,7 @@
         <button id="diagnose">Test uitvoeren</button>
         <pre id="report"></pre><button id="copy" hidden>Rapport kopiëren</button>
       </article>
-      <article><h2>Handmatig ophalen</h2><p>‘Nu controleren’ doet één meting. Staat automatisch controleren uit? Herhaal dan de controle na minstens 90 seconden tot de opname stabiel is.</p></article></aside>
+      <article><h2>Synchronisatie bedienen</h2><p>Bij automatische controle kun je de synchronisatie in de menubalk pauzeren en hervatten. Staat automatisch controleren uit? Kies dan ‘Nu synchroniseren’. Herhaal dit na minstens 90 seconden als een opname nog op een stabiele meting wacht.</p></article></aside>
     </div>
     <div class="columns" id="videoSettings" hidden>
       <form id="videoOptions">
