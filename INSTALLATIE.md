@@ -48,7 +48,7 @@ Bij een ander volume of een andere gedeelde map pas je de paden aan.
 
 Maak `config` als gewone gebruiker aan (geen root). De container
 neemt bij de start de eigenaar en groep van deze map over. Geef deze
-gebruiker lees- en schrijfrechten in `config` en `data`. Houd
+gebruiker rechten om `config` en `data` te lezen, te beschrijven en te betreden. Houd
 `config` privé; de FTP-client moet zijn pincode kunnen lezen. De
 configuratiemap en de opnamemap worden respectievelijk `/config` en `/data`
 binnen de container. Bewaar geen andere media in de opnamemap.
@@ -58,6 +58,33 @@ Gebruik je een gepubliceerd image? Plaats het Compose-bestand uit de
 Voor een bestaande opnamemap kun je `./data`
 vervangen door een absoluut NAS-pad. Behoud het gedeelte `:/data`. Schakel
 een eerdere Humax-taak uit. Lees bij een upgrade eerst [de migratiestappen](#oude-ontwikkelversie).
+
+### Maprechten en extra groepen
+
+Een container krijgt de DSM-groepslidmaatschappen van een gebruiker niet
+automatisch mee. Toegang via de groep `administrators` in File Station
+kan daardoor in Recorder ontbreken, ook bij dezelfde eigenaar. Controleer
+bij een startfout eerst de gekoppelde mappen en de lees- en schrijfinstelling
+van de koppelingen. Geef in **File Station → Eigenschappen → Machtiging**
+de gebruiker van Recorder rechtstreeks toegang tot de opnamemap, inclusief
+het betreden van de map. Controleer ook de rechten op bestaande opnames en
+de overerving voor nieuwe bestanden. Houd de configuratiemap privé.
+
+Wil je rechten per groep beheren? Geef een aparte opslaggroep alleen de
+benodigde rechten op de opnamemap en voeg de **numerieke groeps-ID** toe
+onder `services.recorder`, op dezelfde hoogte als `volumes:`:
+
+```yaml
+    group_add:
+      - "23456"  # Voorbeeld: vervang door de GID van de opslaggroep op de NAS
+```
+
+Maak de container daarna opnieuw aan. Gebruik geen beheerdersgroep en geef
+geen algemene schrijftoegang aan iedereen. De standaardopstartcode behoudt
+extra groepen van Docker behalve groep 0 en voegt de apparaatgroepen toe.
+**Versie 0.1.0-beta.3** vervangt bij de automatische gebruikerswissel de
+extra groepen nog door alleen de apparaatgroepen. Gebruik voor die versie
+de rechtstreekse machtiging hierboven.
 
 ## 2. Instellen en starten
 

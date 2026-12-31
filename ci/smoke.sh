@@ -45,4 +45,19 @@ PY
 if [[ "$mode" == bridge ]]; then
     echo "Test actieve FTP via de gepubliceerde Docker-poorten"
     python3 test_ftp.py "$gateway" "$container"
+else
+    echo "Test toegang tot /data uitsluitend via een extra opslaggroep"
+    docker run --rm --network none "${security[@]}" --group-add 23456 \
+        --tmpfs /config:uid=12345,gid=12345,mode=0700,size=1m \
+        --tmpfs /data:uid=0,gid=23456,mode=0770,size=1m \
+        recorder:test python -c '
+import os
+from pathlib import Path
+import start
+start.use_config_owner(Path("/config"))
+assert os.getuid() == os.getgid() == 12345
+assert 23456 in os.getgroups() and 0 not in os.getgroups()
+start.check_access(Path("/data"))
+Path("/data/test").touch()
+'
 fi

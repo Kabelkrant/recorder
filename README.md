@@ -84,8 +84,8 @@ FTP-pincode van de tuner apart in bij **Instellingen → Algemeen**.
 Zet de Humax aan en kies **Nu synchroniseren**.
 
 **Synology:** gebruik hetzelfde bestand via **Container Manager → Project →
-Maken**. De [installatiehandleiding](INSTALLATIE.md) beschrijft de mappen,
-de eerste aanmelding en het bijwerken.
+Maken**. Controleer de [maprechten en extra groepen](INSTALLATIE.md#maprechten-en-extra-groepen):
+de container krijgt DSM-groepslidmaatschappen niet automatisch mee.
 
 ### Poortkeuze en actieve FTP
 
