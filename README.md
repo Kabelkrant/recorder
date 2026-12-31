@@ -22,7 +22,7 @@ maakt automatisch een lichte MP4-versie voor de browser.
   webinterface en de videowachtrij blijven draaien.
 - Compacte opnamelijst met miniaturen, tijd, datum, speelduur en bestandsgrootte.
 - Opnames zoeken, sorteren, filteren, afspelen en vergrendelen.
-- H.264 op 360p met AAC, miniaturen en optionele Intel Quick Sync-encoding.
+- H.264 op 360p met AAC, miniaturen, voortgang en optionele Intel-videoversnelling.
 - Originele `.ts` voor VLC en de kleinere `.mp4` afzonderlijk downloaden.
 - Logboek en ingebouwde diagnose voor FTP, opslag en video-encoding.
 - Optioneel lokaal opruimen na een instelbare bewaartermijn (standaard
@@ -118,14 +118,29 @@ of [download het volledige Quick Sync-voorbeeld](https://raw.githubusercontent.c
 ```
 
 1. Start de container. Ga naar **Instellingen → Videoconversie**.
-2. Klik op **Videotest starten**. De test maakt een korte 360p-video op
-   de CPU en probeert hetzelfde via Quick Sync. Hiervoor mag de tuner uit staan.
-3. Schakel **Intel Quick Sync gebruiken** in en sla de videoinstellingen op.
+2. Klik op **Videotest starten**. Bij een toegankelijk Intel-apparaat maakt
+   de test een korte H.264-opname in 1080i en probeert Quick Sync en VAAPI
+   afzonderlijk. De tuner mag uit staan. De test gebruikt ook kort de CPU.
+3. Kies **Videoverwerking** en sla op. De keuze geldt vanaf de volgende
+   conversie. Bestaande MP4’s blijven behouden.
 
-Recorder gebruikt vanaf de volgende conversie `h264_qsv`. Als de gpu
-ontoegankelijk is of de hardware-encoding mislukt, neemt de CPU het over.
-Het logboek vermeldt de gebruikte encoder. Bestaande MP4’s blijven behouden.
-Decoderen, schalen en de-interlacing gebeuren op de CPU.
+| Webinterface | `QUICK_SYNC` | Gedrag |
+|---|---|---|
+| Alleen CPU | `"false"` | Standaard. FFmpeg gebruikt YADIF, softwarematig schalen en `libx264`. |
+| Intel met CPU-terugval | `"true"` | Eerst volledige versnelling. Daarna alleen hardware-encoding via Quick Sync en ten slotte de CPU. |
+| Hardware verplicht | `"required"` | Alleen volledige versnelling. Bij een fout blijft de opname beschikbaar en kun je de conversie opnieuw proberen. |
+
+Bij volledige versnelling doet de Intel-gpu het decoderen, de-interlacen,
+schalen en H.264-encoderen. Recorder probeert voor geschikte bronnen Quick
+Sync en daarna zo nodig VAAPI. **Quick Sync + CPU** in de test of het logboek
+betekent dat alleen de encoder op de gpu draait. Voor **Hardware verplicht**
+moet minstens één van de twee volledige 1080i-tests slagen. De ondersteuning
+hangt ook af van het bronformaat, de gpu en de driver.
+
+De CPU verzorgt onder andere audio, het inlezen van de bron en het schrijven
+van de MP4. Recorder probeert bij volledige versnelling de miniatuur via
+VAAPI te maken. Lukt dat niet, dan haalt hij één beeld uit de 360p-MP4 met
+de CPU. Ook dit kan in de stand **Hardware verplicht**.
 
 ## Mapstructuur en bijbestanden
 
@@ -198,7 +213,7 @@ of de standaard. Een gewone herstart leest geen gewijzigd Compose-bestand.
 | `MANUAL_SYNC_MINUTES` | `60` | Maximale duur van een handmatige synchronisatie, 2–1440 minuten. |
 | `AUTO_DELETE` | `false` | `true` of `false`. Verwijder lokale, onvergrendelde opnames nadat de bron lang genoeg ontbreekt en twee controles dat bevestigen. |
 | `RETENTION_DAYS` | `7` | Bewaartermijn na de eerste bevestigde afwezigheid, 1–3650 dagen van 24 uur. |
-| `QUICK_SYNC` | `false` | `true` probeert Intel Quick Sync met terugval op de CPU; `false` gebruikt de CPU. Vereist voor hardware-encoding ook de apparaatkoppeling hierboven. |
+| `QUICK_SYNC` | `false` | `false`: CPU; `true`: Intel met CPU-terugval; `required`: volledige hardwareversnelling verplicht. Voor Intel is de [apparaatkoppeling](#intel-quick-sync) nodig. |
 | `WEB_BIND` | `auto` | Met `FTP_ACTIVE_IP` luistert Recorder op alle IPv4-interfaces in de container; zonder terugbeladres op localhost. In hostmodus kies je expliciet een eigen LAN-adres. |
 | `WEB_PORT` | `8045` | Interne HTTP-poort, 1024–65535 behalve 51000–51003. Bij bridge wijzig je de externe poort via `ports:`. |
 | `WEB_ACCESS_CODE` / `WEB_ACCESS_CODE_FILE` | Automatisch gegenereerd | Toegangscode van 24–128 afdrukbare ASCII-tekens zonder spaties, of een bestandspad in de container. |

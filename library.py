@@ -119,7 +119,7 @@ def row(video, meta):
 
 def overview():
     keys = ("id", "title", "recorded", "size", "locked", "missing", "proxy", "codec", "duration", "poster")
-    items = [{**{k: r[k] for k in keys}, "managed": bool(r["source"])}
+    items = [{**{k: r[k] for k in keys}, "managed": bool(r["source"]), "pipeline": r.get("pipeline")}
              for r in _items.copy().values()]
     return sorted(items, key=lambda r: r["recorded"], reverse=True)
 
@@ -133,6 +133,7 @@ def scan_video(video):
     elif meta["local"][".ts"] != stamp:
         # Een lokaal vervangen opname mag nooit op grond van oude metadata worden gewist.
         meta.update(source=None, missing=None, checks=0, proxy="wachtrij", codec=None, duration=None)
+        meta.pop("pipeline", None)
         meta["local"] = {k: v for k, v in meta["local"].items() if k in sc.DERIVED}
         meta["local"][".ts"] = stamp
         dirty = True
@@ -162,12 +163,22 @@ def remove_part(directory, name):
         log("Tijdelijke download niet opgeruimd. Controleer het synchronisatieslot en de rechten.", "Systeem")
 
 
-def index():
+def remove_workspace(directory, name):
+    try:
+        if sc.recover_video(directory, name):
+            log("Tijdelijke videomap van een onderbroken conversie opgeruimd.", "Opschoning")
+    except (BlockingIOError, FileNotFoundError):
+        pass
+    except OSError:
+        log("Tijdelijke videomap overgeslagen. Controleer de maprechten.", "Systeem")
+
+
+def index(*, startup=False):
     global _items, free_bytes
     found = {}
     conflicts = []
     with sc.locked(DATA):
-        for video in sc.videos(DATA, on_part=remove_part):
+        for video in sc.videos(DATA, on_part=remove_part, on_workspace=remove_workspace if startup else None):
             try:
                 meta = scan_video(video)
                 if meta["id"] in found:
@@ -278,7 +289,7 @@ def publish_poster(item, thumb):
         update(video, meta)
 
 
-def finish(item, outputs=None, codec=None, duration=None):
+def finish(item, outputs=None, codec=None, duration=None, *, pipeline=None):
     global _converting, free_bytes
     with sc.locked(DATA):
         try:
@@ -288,6 +299,8 @@ def finish(item, outputs=None, codec=None, duration=None):
             if outputs is not None:
                 store_outputs(video, meta, outputs)
                 meta.update(proxy="klaar", codec=codec, duration=duration)
+                if pipeline:
+                    meta["pipeline"] = pipeline
                 free_bytes = shutil.disk_usage(DATA).free
             else:
                 meta["proxy"] = "fout"

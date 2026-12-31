@@ -2,6 +2,7 @@
 from playwright.sync_api import sync_playwright
 from test_container import ContainerTests
 import library as lib
+import media
 import preferences as pref
 import server
 
@@ -50,6 +51,9 @@ if __name__ == "__main__":
             assert "120 min" in rows.first.inner_text()
             assert "In wachtrij" in rows.last.inner_text()
             converting = lib.claim()
+            media._progress = media.Progress(converting["id"], 100)
+            media._progress.start("Intel Quick Sync")
+            media._progress.report({"out_time_us":"42000000", "speed":"2.5x"})
             poster.write_bytes(test.movie.with_suffix(".jpg").read_bytes())
             lib.publish_poster(converting, poster)
             page.evaluate("refresh()")
@@ -57,6 +61,9 @@ if __name__ == "__main__":
             assert "Proxy maken" in rows.last.inner_text()
             assert rows.last.locator(".play, .quality").count() == 0
             assert rows.first.locator(".play").count() == 1
+            assert page.locator("#videoProgress").evaluate("p=>p.value") == 42
+            assert "Intel Quick Sync" in page.locator("#videoStats").inner_text()
+            assert "2,5×" in page.locator("#videoStats").inner_text()
             server.activity = "Geplande synchronisatie"
             page.evaluate("refresh()")
             stop = page.get_by_role("button", name="Synchronisatie stoppen")
@@ -78,7 +85,9 @@ if __name__ == "__main__":
             assert stopped.value.status == 202
             page.wait_for_selector("#stop:disabled")
             server.activity = None
+            media._progress = None
             page.evaluate("refresh()")
+            assert page.locator("#conversion").is_hidden()
             assert page.locator("#sync").is_enabled() and page.locator("#stop").is_hidden()
             page.set_viewport_size({"width":1280,"height":810})
             rows.first.locator(".lock").click()
@@ -118,10 +127,14 @@ if __name__ == "__main__":
             assert page.locator("#bind").is_disabled()
             assert page.locator("#port").is_enabled()
             page.click("#videoTab")
-            page.check("#quickSync")
+            page.select_option("#encoder", "auto")
             with page.expect_response("**/api/video"):
                 page.click("#videoOptions button")
             assert lib.options()["encoder"] == "auto"
+            page.select_option("#encoder", "required")
+            with page.expect_response("**/api/video"):
+                page.click("#videoOptions button")
+            assert lib.options()["encoder"] == "required"
             assert len(lib.options()["windows"]) == 2
             page.click("text=Logboek")
             page.wait_for_selector("#events span")

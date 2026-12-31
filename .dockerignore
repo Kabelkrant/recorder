@@ -5,6 +5,7 @@
 !library.py
 !worker.py
 !media.py
+!transcode.py
 !server.py
 !start.py
 !preferences.py

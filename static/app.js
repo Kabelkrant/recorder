@@ -44,6 +44,25 @@ function size(n) {
   return (n/scale).toLocaleString("nl-NL",{maximumFractionDigits:2})+" "+unit;
 }
 
+function conversionStatus(job) {
+  $("conversion").hidden=!job;
+  if (!job) return;
+  const item=state.items.find(i=>i.id===job.id);
+  $("converting").textContent=item ? `Proxy maken: ${item.title}` : "Proxy maken";
+  const clock=seconds=>[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60]
+    .map(n=>String(n).padStart(2,"0")).join(":");
+  const stats=[job.route, `${clock(job.elapsed)} verstreken`];
+  if (job.speed) stats.push(job.speed.toLocaleString("nl-NL")+"×");
+  if (job.percent!==null) {
+    stats.push(`${job.percent}%`);
+    $("videoProgress").value=job.percent;
+  } else {
+    if (job.seconds) stats.push(`${clock(job.seconds)} verwerkt`);
+    $("videoProgress").removeAttribute("value");
+  }
+  $("videoStats").textContent=stats.join(" · ");
+}
+
 function show(item) {
   current = item;
   const ready = item.proxy === "klaar";
@@ -55,7 +74,8 @@ function show(item) {
   }
   $("ts").href = `/media/${item.id}/original`;
   $("retry").hidden = item.proxy !== "fout";
-  $("detail").textContent = ready ? `360p · H.264 · ${item.codec} · Origineel ${size(item.size)}` :
+  const method = {qsv:"Intel Quick Sync",vaapi:"Intel VAAPI",hybrid:"Quick Sync + CPU",cpu:"CPU"}[item.pipeline] || item.codec;
+  $("detail").textContent = ready ? `360p · H.264 · ${method} · Origineel ${size(item.size)}` :
     `Proxy: ${item.proxy}. Je kunt het origineel downloaden en in VLC openen.`;
   $("player").showModal();
   if (ready) video.play().catch(() => {});
@@ -203,7 +223,7 @@ function logs() {
 
 const generalFields=["host","ftpPort","activeIp","timezone","minutes","days","layout"];
 function showSources() {
-  const targets={windows:"schedule", encoder:"quickSync"};
+  const targets={windows:"schedule"};
   document.querySelectorAll("[data-source]").forEach(label=>{
     const key=label.dataset.source;
     const locked=!!state.locked[key];
@@ -237,10 +257,11 @@ async function refresh() {
     if (first) {
       opts.windows.forEach(w=>slot(...w));
       $("cleanup").checked=opts.cleanup;
-      $("quickSync").checked=opts.encoder==="auto";
+      $("encoder").value=opts.encoder;
       for (const id of [...generalFields,"bind","port"]) $(id).value=opts[id];
     }
     showSources();
+    conversionStatus(state.conversion);
     $("limit").textContent=opts.minutes;
     $("pin").placeholder=state.pin_set ? "Ingesteld" : "Vier cijfers";
     $("scan").disabled=$("sync").disabled=$("diagnose").disabled=$("videoTest").disabled=!!state.activity;
@@ -248,10 +269,11 @@ async function refresh() {
     $("stop").hidden=!$("sync").hidden;
     $("stop").disabled=state.stopping;
     $("stop").querySelector("span").textContent=state.stopping ? "Stoppen…" : "Synchronisatie stoppen";
-    $("device").textContent=state.qsv ? "Intel-apparaat toegankelijk. Controleer de werking met de videotest." :
-      "Geen toegang tot /dev/dri/renderD128. Recorder gebruikt de CPU.";
+    $("device").textContent=state.qsv ? "Renderapparaat toegankelijk. Controleer de werking met de videotest." :
+      "Geen toegang tot /dev/dri/renderD128. Bij verplichte hardware kan Recorder geen nieuwe proxy maken.";
     $("videoResult").textContent=state.activity==="Videotest" ? "Test loopt…" : state.video_test ?
-      `${state.video_test.tijd}\nCPU: ${state.video_test.CPU}\nQuick Sync: ${state.video_test["Quick Sync"]}` : "";
+      [state.video_test.tijd,...Object.entries(state.video_test).filter(([k])=>k!=="tijd")
+        .map(([k,v])=>`${k}: ${v}`)].join("\n") : "";
     $("activity").textContent=state.activity ? state.activity+"…" : !state.configured ? "FTP nog instellen" :
       opts.windows.length ? "Dagelijks · "+opts.windows.map(w=>w.join("–")).join(", ") : "Planning uit";
     $("disk").textContent=size(state.free)+" vrij";
@@ -294,7 +316,7 @@ for (const section of sections) {
 }
 $("videoOptions").onsubmit=async e=>{
   e.preventDefault();
-  if (await post("video",{encoder:$("quickSync").checked?"auto":"cpu"})) toast("Videoinstellingen opgeslagen");
+  if (await post("video",{encoder:$("encoder").value})) toast("Opgeslagen voor de volgende conversie");
 };
 $("close").onclick=()=>$("player").close();
 $("player").onclose=()=>{ video.removeAttribute("src"); video.load(); };

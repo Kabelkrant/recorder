@@ -12,11 +12,14 @@ RUN set -eu; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tzdata ffmpeg $intel; \
     rm -rf /var/lib/apt/lists/*; \
-    if [ -n "$intel" ]; then ffmpeg -hide_banner -encoders | grep h264_qsv; fi; \
+    if [ -n "$intel" ]; then \
+      for codec in h264_qsv h264_vaapi mjpeg_vaapi; do ffmpeg -hide_banner -encoders | grep "$codec"; done; \
+      for filter in vpp_qsv deinterlace_vaapi scale_vaapi; do ffmpeg -hide_banner -filters | grep "$filter"; done; \
+    fi; \
     ffmpeg -hide_banner -encoders | grep libx264
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY humax.py library.py media.py server.py worker.py start.py preferences.py sidecar.py legacy.py ./
+COPY humax.py library.py media.py transcode.py server.py worker.py start.py preferences.py sidecar.py legacy.py ./
 COPY static ./static
 CMD ["python", "start.py"]

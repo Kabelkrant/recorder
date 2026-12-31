@@ -126,7 +126,7 @@ def overview():
                    options=opts, sources=sources, locked=pref.LOCKS, pin_set=pin_set,
                    restart=running != pref.listener(opts),
                    report=lib.get("diagnose"), qsv=media.qsv_available(),
-                   video_test=lib.get("video_test"), free=lib.free_bytes)
+                   video_test=lib.get("video_test"), conversion=media.progress(), free=lib.free_bytes)
 
 
 @app.get("/api/events")
@@ -224,8 +224,8 @@ def access():
 def video_options():
     body = changes({"encoder"})
     lib.put("encoder", body["encoder"])
-    lib.log("Intel Quick Sync met CPU-terugval" if body["encoder"] == "auto"
-            else "Conversie via CPU ingesteld", "Video")
+    lib.log({"cpu": "Conversie via CPU ingesteld", "auto": "Intel met CPU-terugval",
+             "required": "Volledige videoversnelling verplicht, geen CPU-terugval"}[body["encoder"]], "Video")
     return "", 204
 
 
@@ -399,7 +399,7 @@ if __name__ == "__main__":
         sys.exit("WEB_PORT 51000–51003 is gereserveerd voor actieve FTP.")
     bind, port = app.config["LISTENER"] = pref.listener(config)
     app.config["SESSION_COOKIE_NAME"] = f"recorder_{config['port']}"
-    lib.index()
+    lib.index(startup=True)
     lib.log("Humax gestart.", "Systeem")
     for video in (False, True):
         threading.Thread(target=loop, args=(video,), daemon=True).start()

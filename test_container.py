@@ -277,7 +277,7 @@ class ContainerTests(unittest.TestCase):
             media.test_video()
             ftp.assert_not_called()
             self.assertEqual(encode.call_count, 1)
-            self.assertFalse(encode.call_args.args[-1])
+            self.assertEqual(encode.call_args.args[-1], "cpu")
 
     def test_compose_documentation(self):
         project = Path(__file__).parent
@@ -302,18 +302,91 @@ class ContainerTests(unittest.TestCase):
     def test_cpu_on_missing_device_and_failure(self):
         row = lib.claim()
         self.addCleanup(lib.finish, row)
-        def fake_encode(inputs, target, hardware):
-            if hardware:
+        def fake_encode(inputs, target, route, **kwargs):
+            if route != "cpu":
                 raise subprocess.CalledProcessError(1, "ffmpeg")
             target.write_bytes(b"mp4")
             return 10
-        for mode, available, calls in (("cpu",True,[False]),("auto",False,[False]),("auto",True,[True,False])):
+        for mode, available, calls in (("cpu",True,["cpu"]),("auto",False,["cpu"]),
+                                       ("auto",True,["qsv","vaapi","hybrid","cpu"])):
             lib.put("encoder", mode)
             with patch.object(media, "qsv_available", return_value=available), \
+                 patch.object(media, "probe", return_value={"width":640,"decoder":"h264_qsv","fields":"tt"}), \
                  patch.object(media, "encode", side_effect=fake_encode) as encode, \
                  patch.object(media, "thumbnail"), patch.object(lib, "publish_poster"), patch.object(lib, "finish"):
                 media.convert(row)
                 self.assertEqual([call.args[-1] for call in encode.call_args_list], calls)
+
+    def test_require_acceleration(self):
+        self.assertEqual(self.post("video", {"encoder":"required"}).status_code, 204)
+        lib.init()
+        self.assertEqual(self.get().json["options"]["encoder"], "required")
+        for available in (False, True):
+            with patch.object(media, "qsv_available", return_value=available), \
+                 patch.object(media, "probe", return_value={"width":640,"decoder":"h264_qsv","fields":"tt"}), \
+                 patch.object(media, "thumbnail", side_effect=ValueError), \
+                 patch.object(media, "encode", side_effect=subprocess.CalledProcessError(1,"ffmpeg")) as encode:
+                self.assertTrue(media.process_next())
+                self.assertEqual([c.args[2] for c in encode.call_args_list], ["qsv","vaapi"] if available else [])
+                self.assertEqual(sc.read(self.movie)["proxy"], "fout")
+                self.assertIn("geen CPU-terugval", lib.events()[0]["message"])
+                self.assertFalse(self.movie.with_suffix(".mp4").exists())
+                self.assertIsNone(self.get().json["conversion"])
+                lib.change(self.number, "retry")
+        self.assertEqual(self.post("video", {"encoder":"cpu"}).status_code, 204)
+        pref.OVERRIDES, pref.LOCKS = pref.environment({"QUICK_SYNC":"required"})
+        self.assertEqual(self.get().json["options"]["encoder"], "required")
+        self.assertEqual(self.post("video", {"encoder":"auto"}).status_code, 409)
+
+    def test_hw_retry_and_live_progress(self):
+        lib.put("encoder", "required")
+        def encode(inputs, target, route, *, info, progress):
+            if route == "qsv":
+                target.write_bytes(b"partial")
+                raise ValueError()
+            self.assertEqual(route, "vaapi")
+            self.assertFalse(target.exists())
+            progress.report({"out_time_us":"50000000","speed":" 2.45x"})
+            with patch.object(sc, "save") as save:
+                job = self.get().json["conversion"]
+                save.assert_not_called()
+            self.assertEqual((job["id"],job["speed"],job["percent"]), (self.number,2.45,25))
+            self.assertEqual(job["route"],"Intel VAAPI")
+            target.write_bytes(b"mp4")
+            return 200
+        info = {"width":640,"decoder":"h264_qsv","fields":"tt","duration":200}
+        with patch.object(media, "qsv_available", return_value=True), \
+             patch.object(media, "probe", return_value=info), \
+             patch.object(media, "thumbnail", side_effect=lambda src,dst,**kw: dst.write_bytes(b"jpg")) as thumb, \
+             patch.object(media, "encode", side_effect=encode):
+            self.assertTrue(media.process_next())
+            self.assertEqual(thumb.call_args.kwargs["width"], 640)
+        lib.index()
+        self.assertEqual(lib.overview()[0]["pipeline"], "vaapi")
+        self.assertEqual(sc.read(self.movie)["proxy"], "klaar")
+        self.assertIn("gemiddeld", lib.events()[0]["message"])
+        self.assertIsNone(media.progress())
+
+    def test_interrupted_video_workspace(self):
+        old = self.movie.parent / ".recorder-video-1234ab_c"
+        old.mkdir()
+        (old / "proxy.mp4").write_bytes(b"partial")
+        foreign = self.movie.parent / ".recorder-video-abcd1234"
+        foreign.mkdir()
+        (foreign / "preview.jpg").symlink_to(self.movie)
+        legacy = self.movie.parent / ".recorder-12345678"
+        legacy.mkdir()
+        (legacy / "proxy.mp4").touch()
+        with sc.video_workspace(self.movie.parent) as active:
+            (active / "proxy.mp4").touch()
+            lib.index()
+            self.assertTrue(old.exists())
+            lib.index(startup=True)
+            self.assertTrue((active / "proxy.mp4").exists())
+        self.assertFalse(old.exists())
+        self.assertTrue((foreign / "preview.jpg").is_symlink())
+        self.assertTrue((legacy / "proxy.mp4").exists())
+        self.assertTrue(self.movie.exists())
 
     def test_ranges(self):
         response = self.get(f"/media/{self.number}/original", headers={"Range":"bytes=2-4"})
@@ -469,7 +542,7 @@ runpy.run_module('worker', run_name='__main__')
         def thumbnail(source, target):
             self.assertEqual(source, self.movie)
             target.write_bytes(b"preview")
-        def encode(inputs, target, hardware):
+        def encode(inputs, target, route, **kwargs):
             lib.index()  # De eindscan mag de lopende conversie niet opnieuw inplannen.
             self.assertIsNone(lib.claim())
             view, = self.get().json["items"]
@@ -494,7 +567,7 @@ runpy.run_module('worker', run_name='__main__')
                 raise ValueError("Geen tijdindex")
             self.assertEqual(duration, 12)
             target.write_bytes(b"jpg")
-        def encode(inputs, target, hardware):
+        def encode(inputs, target, route, **kwargs):
             target.write_bytes(b"proxy")
             return 12
         with patch.object(media, "thumbnail", side_effect=thumbnail) as preview, \

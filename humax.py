@@ -292,6 +292,7 @@ def publish(dest, movie, video, path, expected, temp, stamp, identity, date):
         meta["local"][ext] = sc.stamp(target)
         if ext == ".ts":
             meta.update(proxy="wachtrij", codec=None, duration=None)
+            meta.pop("pipeline", None)
         sc.write(movie, meta)
         return meta["id"]
 

@@ -58,7 +58,7 @@ def validate(key, value):
             return
         if (key == "activeIp" and not value) or (key == "bind" and value == "auto"):
             return
-        if key == "encoder" and value in ("cpu", "auto"):
+        if key == "encoder" and value in ("cpu", "auto", "required"):
             return
         if key == "pin" and re.fullmatch("[0-9]{4}", value):
             return
@@ -101,12 +101,15 @@ def environment(env):
             continue
         if key in RANGES and re.fullmatch("[0-9]{1,5}", value):
             value = int(value)
-        if key in ("cleanup", "encoder"):
+        if key == "encoder":
+            modes = {"true": "auto", "false": "cpu", "required": "required"}
+            if value.lower() not in modes:
+                raise ValueError(f"{name}: gebruik true, false of required.")
+            value = modes[value.lower()]
+        if key == "cleanup":
             if value.lower() not in ("true", "false"):
                 raise ValueError(f"{name}: gebruik true of false.")
             value = value.lower() == "true"
-            if key == "encoder":
-                value = "auto" if value else "cpu"
         if key == "windows":
             value = [] if value.lower() == "off" else [s.strip().split("-") for s in value.split(",")]
         validate(key, value)

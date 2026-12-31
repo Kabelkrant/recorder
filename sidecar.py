@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 import uuid
 
@@ -59,10 +60,43 @@ def save(path, data):
             temp.unlink(missing_ok=True)
 
 
-def videos(root, on_part=None):
+@contextmanager
+def video_workspace(parent):
+    with tempfile.TemporaryDirectory(dir=parent, prefix=".recorder-video-") as work:
+        with locked(work):
+            yield Path(work)
+
+
+def recover_video(parent, name):
+    """Alleen eigen tijdelijke videomappen met bekende bestanden, zonder links."""
+    if not re.fullmatch(r"\.recorder-video-[a-z0-9_]{8}", name):
+        return False
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        names = set(os.listdir(fd))
+        if os.fstat(fd).st_uid != os.geteuid() or names - {"preview.jpg", "proxy.mp4"}:
+            return False
+        for item in names:
+            info = os.stat(item, dir_fd=fd, follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+                return False
+        for item in names:
+            os.unlink(item, dir_fd=fd)
+        os.rmdir(name, dir_fd=parent)
+        return True
+    finally:
+        os.close(fd)
+
+
+def videos(root, on_part=None, on_workspace=None):
     def failed(error):
         raise error
     for folder, dirs, names, fd in os.fwalk(root, onerror=failed):
+        if on_workspace:
+            for name in dirs:
+                if name.startswith(".recorder-video-"):
+                    on_workspace(fd, name)
         dirs[:] = [d for d in dirs if not d.startswith((".", "#", "@"))]
         for name in names:
             if on_part and re.fullmatch(r"\.recorder-[a-z0-9_]{8}\.humax-part", name):
@@ -92,6 +126,7 @@ def valid(meta):
                 or not isinstance(meta["title"], str) or type(meta["locked"]) is not bool
                 or meta["proxy"] not in ("wachtrij", "bezig", "klaar", "fout")
                 or meta["codec"] not in (None, "CPU", "Quick Sync")
+                or meta.get("pipeline") not in (None, "cpu", "hybrid", "qsv", "vaapi")
                 or type(meta["checks"]) is not int or meta["checks"] < 0
                 or (meta["missing"] is not None and type(meta["missing"]) is not int)
                 or (duration is not None and (type(duration) not in (int, float) or not 0 < duration < 1e9))):

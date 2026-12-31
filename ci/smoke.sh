@@ -46,6 +46,21 @@ if [[ "$mode" == bridge ]]; then
     echo "Test actieve FTP via de gepubliceerde Docker-poorten"
     python3 test_ftp.py "$gateway" "$container"
 else
+    echo "Test 1080i-bron, voortgang en 360p-uitvoer met de meegeleverde FFmpeg"
+    docker exec -i --user "$(id -u):$(id -g)" "$container" python - <<'PY'
+from pathlib import Path
+import tempfile
+import media, transcode
+with tempfile.TemporaryDirectory() as work:
+    source = Path(work) / "test.ts"
+    info = media.test_source(source)
+    assert transcode.supports_qsv(info) and info["duration"] > 0
+    job = transcode.Progress("test", info["duration"])
+    job.start("CPU")
+    duration = transcode.encode(transcode.TS + ["-i", str(source)], Path(work) / "proxy.mp4",
+                                "cpu", info=info, progress=job)
+    assert duration > 0 and job.snapshot()["percent"] is not None
+PY
     echo "Test toegang tot /data uitsluitend via een extra opslaggroep"
     docker run --rm --network none "${security[@]}" --group-add 23456 \
         --tmpfs /config:uid=12345,gid=12345,mode=0700,size=1m \

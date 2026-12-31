@@ -167,9 +167,13 @@ standaardopstartcode regelt dit automatisch bij het wisselen van gebruiker.
 
 Ontbreekt een apparaat, dan kan Docker het project weigeren te starten.
 Verwijder in dat geval het `devices:`-blok en maak de container opnieuw aan.
-Bij een beschikbaar apparaat maar mislukte Quick Sync-conversie probeert
-de standaardinstelling automatisch nogmaals met de CPU. De hardwareversnelling
-betreft het **encoderen**; decoderen, schalen en de-interlacing gebruiken de CPU.
+Kies **Instellingen → Videoconversie → Videoverwerking**. Standaard is
+**Alleen CPU** actief. **Intel met CPU-terugval** (`QUICK_SYNC: "true"`)
+probeert eerst volledig via Intel te converteren. Daarna probeert Recorder
+zo nodig Quick Sync met softwarefilters en uiteindelijk alleen de CPU.
+**Hardware verplicht** (`QUICK_SYNC: "required"`) voorkomt beide vormen van
+CPU-terugval bij het maken van de proxy. Zie [Intel Quick Sync](README.md#intel-quick-sync)
+voor de videotest en de taken die de CPU nog uitvoert.
 Er draait één conversie tegelijk. Dit kan tegelijk met Jellyfin belasting geven.
 
 ### Extra beveiliging
@@ -285,9 +289,23 @@ Recorder en controleer de rechten na het opslaan nogmaals.
    moet in één tijdvak passen. Zonder tijdvakken blijft handmatig starten
    mogelijk. De planner wekt de tuner zelf niet. De videowachtrij loopt ook
    buiten deze tijdvakken door.
-6. Stel onder **Instellingen → Videoconversie** de encoder in. Standaard
-   gebruikt Recorder de CPU. De aparte videotest controleert de beschikbare
-   encoders zonder FTP-verbinding. Zie [Intel Quick Sync](README.md#intel-quick-sync).
+6. Stel onder **Instellingen → Videoconversie** de gewenste stand in.
+   De aparte videotest heeft geen FTP-verbinding nodig. De stand geldt
+   vanaf de volgende conversie. Stop eerst een eventuele synchronisatie
+   als je de container wilt herstarten. Een onderbroken proxy wordt bij
+   opstarten opnieuw ingepland en begint vanaf het begin.
+
+### Voortgang van een conversie
+
+Boven de opnames zie je de actieve videoverwerking, de verstreken tijd en
+de snelheid zodra FFmpeg die doorgeeft. `2×` betekent twee seconden video
+per seconde verwerkingstijd. Het percentage is een schatting op basis van
+de speelduur van de bron. Als die ontbreekt zie je de verwerkte speeltijd.
+Bij een nieuwe poging begint het percentage opnieuw en blijft de verstreken
+tijd doorlopen. In het logboek staan de pogingen, de succesvolle methode,
+de tijd vanaf de start van de miniatuur tot de controle van de MP4 en de
+gemiddelde snelheid over die periode.
+Voortgang blijft in het geheugen en wordt niet periodiek op schijf gezet.
 
 ### Synchronisatie stoppen
 
@@ -346,6 +364,11 @@ staan. Symbolische koppelingen en verborgen of speciale NAS-mappen worden
 overgeslagen. In **Logboek → Opschoning** staat hoeveel ruimte is vrijgemaakt.
 Dit staat los van automatisch verwijderen van opnames (`AUTO_DELETE`).
 
+Nieuwe conversies gebruiken een verborgen werkmap `.recorder-video-xxxxxxxx`.
+De opstartscan ruimt achtergebleven eigen werkmappen op als ze niet vergrendeld
+zijn en alleen de verwachte tijdelijke bestanden bevatten. Oudere mappen met
+alleen de prefix `.recorder-` blijven staan omdat ze niet eenduidig herkenbaar zijn.
+
 ### Slaapstand van de NAS
 
 Recorder scant de opnamemappen niet op een timer. De planner, de lege
@@ -390,6 +413,10 @@ versie gebruikt een index in het geheugen en heeft na import geen centrale
 opnamedatabase meer nodig. Herstel `config` en `data` samen uit je back-up.
 
 ## 6. Updates en teruggaan
+
+Ga je terug naar bèta 4 of ouder? Kies vóór de terugkeer **Alleen CPU** of
+**Intel met CPU-terugval** en verwijder een eventuele `QUICK_SYNC: "required"`
+uit Compose. Eerdere versies kennen de stand **Hardware verplicht** niet.
 
 Plan een update buiten de synchronisatie en videoconversie. Lees de
 release-opmerkingen. Bewaar je eigen paden en netwerkinstellingen. Bij
