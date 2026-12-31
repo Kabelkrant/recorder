@@ -4,6 +4,7 @@ import secrets
 from unittest.mock import patch
 from playwright.sync_api import expect, sync_playwright
 from test_container import ContainerTests
+from test_hmt import example as hmt_example
 import humax
 import library as lib
 import media
@@ -41,7 +42,12 @@ if __name__ == "__main__":
             poster.write_bytes(page.screenshot(type="jpeg",clip={"x":0,"y":0,"width":160,"height":90}))
             proxy = lib.DATA / "preview.mp4"
             proxy.write_bytes(b"test")
-            lib.finish(lib.claim(), {".mp4":proxy,".jpg":poster}, "CPU", 7200)
+            test.movie.with_suffix(".hmt").write_bytes(hmt_example())
+            lib.finish(lib.claim(), {".mp4":proxy,".jpg":poster}, "CPU", 7200,
+                       original_info={"video":{"codec_name":"h264","width":1920,"height":1080,"fps":25,
+                                               "field_order":"tt"},"audio":[{"codec_name":"mp2","channels":2}]},
+                       proxy_info={"video":{"codec_name":"h264","width":640,"height":360,"fps":25,
+                                            "field_order":"progressive"},"audio":[{"codec_name":"aac"}]})
             (lib.DATA / ("Lang programma " * 8 + "_20261229_1200.ts")).write_bytes(b"test")
             lib.index()
             page.goto(test.address)
@@ -59,6 +65,33 @@ if __name__ == "__main__":
             assert rows.count() == 2
             assert "120 min" in rows.first.inner_text()
             assert "In wachtrij" in rows.last.inner_text()
+            assert "360p" not in page.inner_text("#recordings")
+            expect(rows.locator(".info")).to_have_count(2)
+            dialog = page.locator("#information")
+            rows.first.locator(".info").click()
+            expect(dialog).to_be_visible()
+            expect(page.locator("#player")).to_be_hidden()
+            expect(dialog.get_by_role("tab")).to_have_text(["Programma","Media","Proxy"])
+            panel = dialog.get_by_role("tabpanel")
+            expect(panel).to_contain_text("Café <test>")
+            assert not panel.locator("test").count()
+            expect(panel).to_contain_text("Een scène met één acteur.")
+            expect(panel).to_contain_text("Test HD")
+            for width in (1280,375,320):
+                page.set_viewport_size({"width":width,"height":810})
+                for text in ("1920 × 1080","640 × 360","Café <test>"):
+                    page.keyboard.press("ArrowRight")
+                    expect(panel).to_contain_text(text)
+                    assert dialog.evaluate("el=>el.scrollWidth<=el.clientWidth")
+            page.keyboard.press("Escape")
+            expect(rows.first.locator(".info")).to_be_focused()
+            page.keyboard.press("ArrowDown")
+            page.keyboard.press("Enter")
+            expect(panel).to_contain_text("Geen leesbare programmagegevens")
+            page.click("#proxyTab")
+            expect(panel).to_contain_text("wachtrij")
+            page.click("#infoClose")
+            page.set_viewport_size({"width":1280,"height":810})
             converting = lib.claim()
             media._progress = media.Progress(converting["id"], 100)
             media._progress.start("Intel Quick Sync")
@@ -83,7 +116,7 @@ if __name__ == "__main__":
             assert rows.count() == 3 and "1 download · 1 conversie" in page.inner_text("#jobs")
             assert page.evaluate("posterBefore.isConnected")
             page.select_option("#filter", "active")
-            assert rows.count() == 2 and rows.first.locator("button, .play").count() == 0
+            assert rows.count() == 2 and rows.first.locator("button:not(.info), .play").count() == 0
             assert "Nieuw <programma>" in rows.first.inner_text()
             download = rows.first.locator(".meter.download")
             assert "25%" in download.inner_text() and "750 MB / 3 GB" in download.inner_text()
@@ -91,7 +124,7 @@ if __name__ == "__main__":
             rows.last.locator(".lock").focus()
             page.keyboard.press("ArrowUp")
             page.keyboard.press("Enter")
-            assert not page.locator("dialog").is_visible()
+            assert not page.locator("dialog[open]").count()
             page.evaluate("window.beforeUpdate=document.activeElement")
             with page.expect_response("**/api/progress"):
                 media._progress.report({"out_time_us":"48000000", "speed":"2x"})
@@ -154,7 +187,9 @@ if __name__ == "__main__":
             page.evaluate("refresh()")
             expect(page.locator("#activity")).to_contain_text("Humax online · Volgende controle over")
             assert "Wordt opgenomen" in rows.first.inner_text() and rows.count()==3
-            assert not rows.first.locator("button").count()
+            rows.first.locator(".info").click()
+            expect(panel).to_contain_text("na de download")
+            page.click("#infoClose")
             assert page.evaluate("document.body.scrollWidth") <= 375
             sync.click()
             expect(page.locator("#activity")).to_contain_text("gepauzeerd")
@@ -163,7 +198,7 @@ if __name__ == "__main__":
             page.set_viewport_size({"width":1280,"height":810})
             rows.first.locator(".lock").click()
             page.wait_for_selector(".locked")
-            assert not page.locator("dialog").is_visible()
+            assert not page.locator("dialog[open]").count()
             rows.first.locator(".open-recording").focus()
             page.keyboard.press("ArrowDown")
             assert rows.last.locator(".open-recording").evaluate("el=>el===document.activeElement")

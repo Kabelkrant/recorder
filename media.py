@@ -6,15 +6,17 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 
 import humax
 import library as lib
 import sidecar as sc
 from transcode import (AUDIO, FF, INTERLACED, LABELS, RENDER, TEST, TS, VAAPI, Progress,
-                       audio_mode, encode, probe, supports_qsv, va_filter)
+                       audio_mode, encode, inspect_file, probe, supports_qsv, technical, va_filter)
 
 _progress = None
+_analysis = threading.Lock()
 FF_ERRORS = (subprocess.SubprocessError, ValueError, KeyError, OSError)
 
 
@@ -25,6 +27,43 @@ def qsv_available():
 def progress():
     current = _progress
     return current.snapshot() if current else None
+
+
+def details(number, proxy):
+    """Voer ontbrekende analyses van oudere opnames alleen op verzoek uit."""
+    ext, key = (".mp4", "proxyInfo") if proxy else (".ts", "mediaInfo")
+
+    def source():
+        video, meta = lib.current(number)
+        if proxy and (meta["proxy"] != "klaar" or not sc.owned(video, meta, ext)):
+            raise KeyError(number)
+        return video, meta, video.with_suffix(ext) if proxy else video
+
+    video, meta, path = source()
+    stamp = meta["local"][ext]
+    cached = meta.get(key)
+    result = {"name": path.name, "size": stamp[0]}
+    if isinstance(cached, dict) and cached.get("stamp") == stamp and cached.get("fields"):
+        return result | {"fields": cached["fields"]}
+    if not _analysis.acquire(False):
+        raise BlockingIOError
+    try:
+        try:
+            fields = technical(inspect_file(path, proxy=proxy))
+        except FF_ERRORS:
+            fields = {}
+        if fields:
+            # Geen bibliotheekslot tijdens ffprobe. Neem wijzigingen aan het
+            # slotje of de conversiestatus over en controleer het bestand opnieuw.
+            with sc.locked(lib.DATA):
+                video, meta, latest = source()
+                if latest != path or meta["local"][ext] != stamp:
+                    raise KeyError(number)
+                meta[key] = {"stamp": stamp, "fields": fields}
+                lib.update(video, meta)
+        return result | {"fields": fields}
+    finally:
+        _analysis.release()
 
 
 def thumbnail(source, target, duration=None, *, width=None):
@@ -150,7 +189,8 @@ def convert(row):
         if not poster:
             thumbnail(movie, thumb, duration)
             outputs[".jpg"] = thumb
-        if lib.finish(row, outputs, codec, duration, pipeline=route):
+        if lib.finish(row, outputs, codec, duration, pipeline=route, original_info=info.get("technical"),
+                      proxy_info=None if reuse else job.proxy_info):
             lib.log(f"360p gereed via {LABELS.get(route, codec)}{stats}: {row['title']}", "Video")
 
 

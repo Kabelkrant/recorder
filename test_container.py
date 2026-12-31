@@ -21,6 +21,7 @@ import preferences as pref
 import remnants
 import server
 import sidecar as sc
+from test_hmt import example as hmt_example
 
 
 class ContainerTests(unittest.TestCase):
@@ -77,6 +78,67 @@ class ContainerTests(unittest.TestCase):
 
     def observe(self, day):
         lib.observe(self.other, self.other, True, day*86400)
+
+    def test_program_metadata(self):
+        path = self.movie.with_suffix(".hmt")
+        endpoint = f"/api/items/{self.number}/info/program"
+        self.assertEqual(self.get(endpoint).json["fields"], {})
+        original = sc.read(self.movie)
+        path.write_bytes(hmt_example())
+        lib.downloaded(str(self.movie.relative_to(lib.DATA)), self.number)
+        meta = sc.read(self.movie)
+        self.assertEqual(meta["program"]["fields"]["title"], "Café <test>")
+        self.assertEqual(meta["local"], original["local"])
+        self.assertNotIn("program", self.get().json["items"][0])
+        with patch.object(lib.hmt, "read") as read, patch.object(sc, "write") as write:
+            lib.index()
+            with patch.object(sc, "stamp", side_effect=AssertionError):
+                self.assertEqual(self.get(endpoint).json["fields"], meta["program"]["fields"])
+            read.assert_not_called()
+            write.assert_not_called()
+        path.write_bytes(b"invalid")
+        lib.index()
+        self.assertEqual(self.get(endpoint).json["fields"], {})
+        path.unlink()
+        path.symlink_to(self.movie)
+        lib.index()
+        self.assertNotIn("program", sc.read(self.movie))
+        self.assertEqual(self.get(endpoint).json["fields"], {})
+        self.assertEqual(self.get("/api/items/notfound/info/program").status_code, 404)
+        self.post("logout")
+        for kind in ("program", "media", "proxy"):
+            self.assertEqual(self.get(f"/api/items/{self.number}/info/{kind}").status_code, 401)
+
+    def test_existing_media_analysis(self):
+        api = f"/api/items/{self.number}/info/"
+        self.assertEqual(self.get(api+"proxy").status_code, 404)
+        sample = {"streams":[{"codec_type":"video","width":1920,"height":1080,
+                              "avg_frame_rate":"0/0","r_frame_rate":"30000/1001"},
+                             {"codec_type":"audio","tags":{"language":"nld","private":"hidden"}},
+                             {"codec_type":"subtitle","codec_name":"dvb_subtitle"}]}
+        def analyze(path, proxy):
+            self.assertFalse(proxy)
+            lib.change(self.number, "lock")
+            return sample
+        with patch.object(media,"inspect_file",side_effect=analyze) as probe:
+            data = self.get(api+"media").json
+            self.assertEqual(data["fields"]["video"]["fps"], 29.97)
+            self.assertEqual(data["fields"]["audio"], [{"language":"nld"}])
+            self.assertEqual(data["fields"]["subtitle"], [{"codec_name":"dvb_subtitle"}])
+            self.assertEqual(data["name"], self.movie.name)
+            self.assertTrue(sc.read(self.movie)["locked"])
+            lib.index()
+            self.assertEqual(self.get(api+"media").json, data)
+            probe.assert_called_once()
+        self.movie.write_bytes(b"andere opname")
+        lib.index()
+        with patch.object(media,"inspect_file",side_effect=ValueError):
+            self.assertEqual(self.get(api+"media").json["fields"], {})
+        def replaced(path, proxy):
+            path.write_bytes(b"vervangen tijdens analyse")
+            return sample
+        with patch.object(media, "inspect_file", side_effect=replaced):
+            self.assertEqual(self.get(api+"media").status_code, 404)
 
     def test_retention(self):
         self.observe(1)
@@ -1213,6 +1275,12 @@ runpy.run_module('worker', run_name='__main__')
         self.assertTrue(media.process_next())
         item = self.get().json["items"][0]
         self.assertEqual((item["proxy"],item["codec"]),("klaar","CPU"))
+        with patch.object(media, "inspect_file", side_effect=AssertionError):
+            for kind,codec,sound in (("media","mpeg2video","mp2"), ("proxy","h264","aac")):
+                details = self.get(f"/api/items/{self.number}/info/{kind}").json["fields"]
+                self.assertEqual(details["video"]["codec_name"], codec)
+                self.assertEqual(details["video"]["fps"], 25)
+                self.assertEqual(details["audio"][0]["codec_name"], sound)
         audio = subprocess.check_output(["ffprobe","-v","error","-select_streams","a",
                      "-show_entries","stream=codec_name","-of","csv=p=0",str(self.movie.with_suffix(".mp4"))])
         self.assertIn(b"aac", audio)

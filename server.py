@@ -270,6 +270,20 @@ def video_options():
     return "", 204
 
 
+@app.get("/api/items/<number>/info/<kind>")
+def recording_info(number, kind):
+    try:
+        if kind == "program":
+            return jsonify(fields=lib.program(number))
+        if kind in ("media", "proxy"):
+            return jsonify(media.details(number, kind == "proxy"))
+    except BlockingIOError:
+        abort(409, "Er loopt al een analyse. Probeer het zo opnieuw.")
+    except (KeyError, ValueError, OSError):
+        pass
+    abort(404)
+
+
 @app.post("/api/items/<number>/<action>")
 def change(number, action):
     try:

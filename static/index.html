@@ -6,6 +6,7 @@
   <title>Recorder · Opnames</title>
   <link rel="icon" type="image/svg+xml" sizes="any" href="/static/recorder.svg">
   <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/information.js"></script>
   <script defer src="/static/app.js"></script>
 </head>
 <body>
@@ -219,6 +220,20 @@
     <a id="mp4" download>Download proxy</a>
     <a id="ts" download>Download origineel</a>
   </div>
+</dialog>
+<dialog id="information" aria-labelledby="infoTitle">
+  <div class="info-heading">
+    <h2 id="infoTitle"></h2>
+    <button id="infoClose" aria-label="Sluiten">×</button>
+  </div>
+  <div role="tablist" aria-label="Opname-informatie">
+    <button role="tab" id="programTab" aria-controls="programInfo" aria-selected="true">Programma</button>
+    <button role="tab" id="mediaTab" aria-controls="mediaInfo" aria-selected="false" tabindex="-1">Media</button>
+    <button role="tab" id="proxyTab" aria-controls="proxyInfo" aria-selected="false" tabindex="-1">Proxy</button>
+  </div>
+  <div id="programInfo" role="tabpanel" aria-labelledby="programTab" tabindex="0"></div>
+  <div id="mediaInfo" role="tabpanel" aria-labelledby="mediaTab" tabindex="0" hidden></div>
+  <div id="proxyInfo" role="tabpanel" aria-labelledby="proxyTab" tabindex="0" hidden></div>
 </dialog>
 <div role="status" id="toast" hidden></div>
 </body>

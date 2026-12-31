@@ -21,6 +21,7 @@ curl -fsS "$url/static/recorder.svg" | grep -q '<svg'
 echo "Controleer authenticatie en bestandsrechten"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api")" == 401 ]]
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api/progress")" == 401 ]]
+[[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api/items/test/info/program")" == 401 ]]
 [[ "$(stat -c '%a' "$root/config/toegangscode.txt")" == 600 ]]
 python3 - "$root/config/toegangscode.txt" "$url" <<'PY'
 import json, pathlib, sys, urllib.request as http
@@ -60,11 +61,17 @@ with tempfile.TemporaryDirectory() as work:
     source = Path(work) / "test.ts"
     info = media.test_source(source)
     assert transcode.supports_qsv(info) and info["duration"] > 0
+    original = info["technical"]["video"]
+    assert (original["width"], original["height"], original["fps"]) == (1920,1080,25)
+    assert original["field_order"] in transcode.INTERLACED
     job = transcode.Progress("test", info["duration"])
     job.start("CPU")
     duration = transcode.encode(transcode.TS + ["-i", str(source)], Path(work) / "proxy.mp4",
                                 "cpu", info=info, progress=job)
     assert duration > 0 and job.snapshot()["percent"] is not None
+    proxy = job.proxy_info["video"]
+    assert (proxy["width"], proxy["height"], proxy["fps"]) == (640,360,25)
+    assert proxy["field_order"] == "progressive"
     assert job.wall > 0 and job.cpu > 0
     assert transcode.audio_mode(info, "auto") == "fast"
     for height in (360, 540):

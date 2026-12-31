@@ -355,6 +355,35 @@ Het logboek toont ook de CPU-tijd van de geslaagde FFmpeg-poging bij echte
 opnames. De afzonderlijke gemiddelde conversiesnelheid omvat ook eventuele
 eerdere pogingen en het maken van de miniatuur.
 
+### Opname-informatie
+
+Klik rechts bij een opname op **ⓘ**. Gebruik de tabbladen of de pijltjes
+**←** en **→**. Sluit het venster met **Esc** of het kruisje.
+
+- **Programma** toont voor zover beschikbaar de titel, zender, het genre,
+  de beschrijving en de geplande en werkelijke opnametijden. Recorder leest
+  deze uit de gelijknamige `.hmt` van de iHDR-5200C (formaat `0x0111`).
+  Een opname kan eerder beginnen en langer doorlopen dan de uitzending.
+  De tijden volgen de tijdzone van Recorder. De titel en datum in de lijst
+  blijven gebaseerd op de bestandsnaam.
+- **Media** toont de analyse van de originele `.ts`, met onder meer
+  bestandsgrootte, speelduur, codec, resolutie, framerate, beeldverhouding,
+  beeldopbouw, bitrate, geluidssporen en ondertiteling als die bekend zijn.
+- **Proxy** toont de analyse van de `.mp4` en de gebruikte conversiemethode.
+  Zolang de proxy ontbreekt, zie je de conversiestatus.
+
+Bij het starten, na een download en bij **Vernieuw** verwerkt Recorder ook
+nieuwe of gewijzigde HMT-bestanden. Ontbrekende of onbekende gidsgegevens
+blokkeren het afspelen niet. De originele bestanden blijven ongewijzigd.
+Voor opnames die nog op de Humax staan te wachten zijn de details pas na
+de download beschikbaar.
+
+Recorder bewaart deze gegevens in de bestaande `.json` per opname. Nieuwe
+conversies gebruiken de analyses die FFprobe al uitvoert. Bij bestaande
+opnames wordt een ontbrekende analyse pas uitgevoerd als je **Media** of
+**Proxy** opent. Dat kan de NAS-schijven wekken. Je hoeft hiervoor geen
+opnames opnieuw te downloaden of te converteren.
+
 ### Synchronisatie en pauzeren
 
 De knop in de menubalk volgt **Instellingen → Algemeen → Synchronisatie**:

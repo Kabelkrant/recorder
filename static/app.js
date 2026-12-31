@@ -109,6 +109,10 @@ function summary() {
   $("jobs").textContent=jobs.join(" · ");
 }
 
+function conversionMethod(item) {
+  return {qsv:"Intel Quick Sync",vaapi:"Intel VAAPI",hybrid:"Quick Sync + CPU",cpu:"CPU"}[item.pipeline] || item.codec;
+}
+
 function show(item) {
   current = item;
   const ready = item.proxy === "klaar";
@@ -120,7 +124,7 @@ function show(item) {
   }
   $("ts").href = `/media/${item.id}/original`;
   $("retry").hidden = item.proxy !== "fout";
-  const method = {qsv:"Intel Quick Sync",vaapi:"Intel VAAPI",hybrid:"Quick Sync + CPU",cpu:"CPU"}[item.pipeline] || item.codec;
+  const method = conversionMethod(item);
   $("detail").textContent = ready ? `360p · H.264 · ${method} · Origineel ${size(item.size)}` :
     `Proxy: ${item.proxy}. Je kunt het origineel downloaden en in VLC openen.`;
   $("player").showModal();
@@ -200,14 +204,10 @@ function recordingRow(item) {
   }
   info.append(title, meta);
   open.append(thumb, info);
-  if (ready) {
-    const quality = node("span","360p","quality");
-    quality.title = "Resolutie van de afspeelversie";
-    open.append(quality);
-  }
-
-  el.append(open);
-  if (!pending) el.append(lockButton(item));
+  const actions = node("div", undefined, "recording-actions");
+  actions.append(infoButton(item));
+  if (!pending) actions.append(lockButton(item));
+  el.append(open,actions);
   if (item.id===state.download?.id) el.append(meter(item,"download","Downloaden"));
   if (item.proxy==="bezig") el.append(meter(item,"conversion","Proxy maken"));
   return el;
@@ -233,10 +233,15 @@ $("recordings").onkeydown = event => {
   const next = event.key==="ArrowUp" ? row.previousElementSibling : row.nextElementSibling;
   if (next) {
     event.preventDefault();
-    const lock=event.target.matches(".lock") && next.querySelector(".lock");
-    (lock || next.querySelector(".open-recording")).focus();
+    rowAction(next,event.target).focus();
   }
 };
+
+function rowAction(row, active) {
+  if (active.matches(".info")) return row.querySelector(".info");
+  if (active.matches(".lock") && row.querySelector(".lock")) return row.querySelector(".lock");
+  return row.querySelector(".open-recording");
+}
 
 function render() {
   if (!state) return;
@@ -276,8 +281,7 @@ function render() {
   if (focused) {
     const row = rows.find(r=>r.dataset.id===focused.dataset.id);
     const target=row || rows[Math.min(focusIndex,rows.length-1)];
-    const lock=active.matches(".lock") && target?.querySelector(".lock");
-    (lock || target?.querySelector(".open-recording") || $("filter")).focus({preventScroll:true});
+    (target ? rowAction(target,active) : $("filter")).focus({preventScroll:true});
   }
   $("empty").hidden = !!items.length;
   $("emptyTitle").textContent = library.length ? "Geen resultaten" : "Nog geen opnames";

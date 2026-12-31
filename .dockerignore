@@ -2,6 +2,7 @@
 !Dockerfile
 !requirements.txt
 !humax.py
+!hmt.py
 !library.py
 !worker.py
 !media.py

@@ -1,5 +1,6 @@
 """FFmpeg-opdrachten voor Intel-video en CPU, met voortgang via een pijp."""
 import json
+from fractions import Fraction
 import math
 import os
 import subprocess
@@ -20,13 +21,48 @@ VAAPI = ["-hwaccel", "vaapi", "-hwaccel_device", RENDER, "-hwaccel_output_format
 AUDIO = {"copy": "AAC gekopieerd", "fast": "AAC snel", "standard": "AAC standaard", "none": "geen audio"}
 
 
+def inspect_file(path, *, proxy=False):
+    inputs = ["-protocol_whitelist", "file", "-f", "mov"] if proxy else TS
+    return json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", *inputs, "-show_entries",
+        "stream=codec_type,codec_name,profile,channels,channel_layout,sample_rate,display_aspect_ratio,"
+        "width,height,field_order,pix_fmt,avg_frame_rate,r_frame_rate,nb_frames,bit_rate:"
+        "stream_tags=language:format=duration,bit_rate",
+        "-of", "json", str(path)], timeout=30, stderr=subprocess.DEVNULL))
+
+
+def technical(info):
+    """Bewaar alleen de geselecteerde eigenschappen, geen vrije tags of paden."""
+    streams = info.get("streams", [])
+    video = next((s for s in streams if s.get("codec_type") == "video"), None)
+    if not video:
+        return {}
+    def fields(source, keys):
+        return {k: source[k] for k in keys.split()
+                if isinstance(source.get(k), (str, int)) and len(str(source[k])) <= 64
+                and source[k] not in ("unknown", "N/A", "0:1")}
+
+    result = fields(info.get("format", {}), "duration bit_rate")
+    result["video"] = fields(video, "codec_name profile width height display_aspect_ratio field_order pix_fmt bit_rate")
+    for key in ("avg_frame_rate", "r_frame_rate"):
+        try:
+            fps = Fraction(video.get(key, "0"))
+            if 0 < fps <= 1000:
+                result["video"]["fps"] = round(float(fps), 3)
+                break
+        except (ValueError, TypeError, ZeroDivisionError):
+            continue
+    for kind in ("audio", "subtitle"):
+        tracks = [s for s in streams if s.get("codec_type") == kind]
+        result[kind] = [fields(s, "codec_name profile channels channel_layout sample_rate bit_rate")
+                        | fields(s.get("tags", {}), "language") for s in tracks[:16]]
+    return result
+
+
 def probe(path):
     """Een onleesbare tijdindex hoeft conversie niet te verhinderen."""
     try:
-        info = json.loads(subprocess.check_output([
-            "ffprobe", "-v", "error", *TS, "-show_entries",
-            "stream=codec_type,codec_name,profile,channels,sample_rate,display_aspect_ratio,width,height,field_order:format=duration",
-            "-of", "json", str(path)], timeout=30, stderr=subprocess.DEVNULL))
+        info = inspect_file(path)
         stream = next(s for s in info["streams"] if s.get("codec_type") == "video")
         audio = next((s for s in info["streams"] if s.get("codec_type") == "audio"), None)
         width, height = stream["width"], stream["height"]
@@ -42,6 +78,7 @@ def probe(path):
     except (KeyError, ValueError, TypeError):
         duration = 0
     return {"width": scaled, "decoder": DECODERS.get(stream.get("codec_name")), "audio": audio,
+            "technical": technical(info),
             "fields": stream.get("field_order"), "duration": duration if 0 < duration < 1e9 else None}
 
 
@@ -105,6 +142,7 @@ class Progress:
         self.start("Miniatuur")
 
     def start(self, label):
+        self.proxy_info = None
         self.state = {"id": self.number, "route": label, "seconds": 0, "percent": None, "speed": None}
         self.cpu = self.wall = None
 
@@ -184,10 +222,7 @@ def encode(inputs, target, route, *, info=None, progress=None, speed=0, audio="f
         run_video(args, progress, timeout=90 if benchmark else 12 * 3600)
     else:
         subprocess.run(args, check=True, stderr=subprocess.DEVNULL, timeout=30)
-    meta = json.loads(subprocess.check_output([
-        "ffprobe", "-v", "error", "-show_entries",
-        "stream=codec_name,width,height,avg_frame_rate,nb_frames,field_order:format=duration",
-        "-of", "json", str(target)], timeout=30, stderr=subprocess.DEVNULL))
+    meta = inspect_file(target, proxy=True)
     height = test_field or 360
     width = height*16//9 if benchmark else (info or {}).get("width")
     if not any(s.get("height") == height and s["codec_name"] == "h264"
@@ -202,4 +237,6 @@ def encode(inputs, target, route, *, info=None, progress=None, speed=0, audio="f
     duration = float(meta["format"]["duration"])
     if not 0 < duration < 1e9:
         raise ValueError("Ongeldige speelduur")
+    if progress:
+        progress.proxy_info = technical(meta)
     return duration

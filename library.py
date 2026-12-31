@@ -8,6 +8,7 @@ import shutil
 import stat
 import time
 
+import hmt
 import humax
 import preferences as pref
 import sidecar as sc
@@ -153,6 +154,30 @@ def overview():
     return sorted(items, key=lambda r: r["recorded"], reverse=True)
 
 
+def enrich_program(video, meta):
+    """Lees een gewijzigd HMT zonder het als beheerd bijbestand te markeren."""
+    path = video.with_suffix(".hmt")
+    try:
+        stamp = sc.stamp(path)
+        if stamp is None:
+            path = video.with_suffix(".HMT")
+            stamp = sc.stamp(path)
+        if not stamp:
+            return meta.pop("program", None) is not None
+        cached = meta.get("program")
+        if isinstance(cached, dict) and cached.get("stamp") == stamp:
+            return False
+        meta["program"] = {"stamp": stamp, "fields": hmt.read(path, stamp)}
+        return True
+    except (ValueError, OSError):
+        return meta.pop("program", None) is not None
+
+
+def program(number):
+    entry = _items[number].get("program")
+    return entry.get("fields", {}) if isinstance(entry, dict) else {}
+
+
 def scan_video(video):
     stamp = sc.stamp(video)
     meta = sc.read(video)
@@ -172,7 +197,7 @@ def scan_video(video):
     if meta["proxy"] == "klaar" and not all(sc.owned(video, meta, ext) for ext in sc.DERIVED):
         meta["proxy"] = "wachtrij"
         dirty = True
-    if dirty:
+    if enrich_program(video, meta) or dirty:
         sc.write(video, meta)
     return meta
 
@@ -243,6 +268,8 @@ def downloaded(path, number):
             raise ValueError("Opname ontbreekt of is gewijzigd")
         if number in _items and _items[number]["path"] != path:
             raise ValueError("Dubbele opname-ID")
+        if enrich_program(video, meta):
+            sc.write(video, meta)
         _items[number] = row(video, meta)
         free_bytes = shutil.disk_usage(DATA).free
 
@@ -318,15 +345,19 @@ def publish_poster(item, thumb):
         update(video, meta)
 
 
-def finish(item, outputs=None, codec=None, duration=None, *, pipeline=None):
+def finish(item, outputs=None, codec=None, duration=None, *, pipeline=None, original_info=None, proxy_info=None):
     global _converting, free_bytes
     with sc.locked(DATA):
         try:
             video, meta = current(item["id"])
             if meta["local"][".ts"] != item["local"][".ts"]:
                 return False
+            if original_info:
+                meta["mediaInfo"] = {"stamp": meta["local"][".ts"], "fields": original_info}
             if outputs is not None:
                 store_outputs(video, meta, outputs)
+                if proxy_info:
+                    meta["proxyInfo"] = {"stamp": meta["local"][".mp4"], "fields": proxy_info}
                 meta.update(proxy="klaar", codec=codec, duration=duration)
                 if pipeline:
                     meta["pipeline"] = pipeline

@@ -181,6 +181,17 @@ def read(video):
 def write(video, meta):
     if not valid(meta):
         raise ValueError("Ongeldige metadata")
+    for key, ext in (("mediaInfo", ".ts"), ("proxyInfo", ".mp4")):
+        entry = meta.get(key)
+        if not isinstance(entry, dict) or entry.get("stamp") != meta["local"].get(ext):
+            meta.pop(key, None)
+    # Afgeleide informatie mag een bestaande set nooit onleesbaar maken.
+    for key in ("mediaInfo", "proxyInfo", "program", None):
+        if len(json.dumps(meta, indent=2, ensure_ascii=False).encode()) < 65536:
+            break
+        if key is None:
+            raise ValueError("Metadatabestand te groot")
+        meta.pop(key, None)
     save(video.with_suffix(".json"), meta)
 
 

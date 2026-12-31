@@ -16,6 +16,7 @@ class VideoTests(unittest.TestCase):
         with patch.object(subprocess, "check_output", return_value=json.dumps({
                 "streams": [stream], "format": {"duration": "90.5"}})):
             info = tc.probe(Path("test.ts"))
+        self.assertEqual(info.pop("technical")["video"]["width"], 1440)
         self.assertEqual(info, {"width": 640, "duration": 90.5, "decoder": "h264_qsv", "fields": "tt", "audio":None})
         with patch.object(media, "qsv_available", return_value=True):
             self.assertEqual(media.routes("required", info), ["qsv", "vaapi"])

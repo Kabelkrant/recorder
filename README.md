@@ -21,6 +21,8 @@ maakt automatisch een lichte MP4-versie voor de browser.
   Een uitgeschakelde Humax veroorzaakt geen logboekmeldingen.
 - Compacte opnamelijst met miniaturen, tijd, datum, speelduur en bestandsgrootte.
 - Opnames zoeken, sorteren, filteren, afspelen en vergrendelen.
+- Informatie per opname: Humax-programmagids, technische gegevens van het
+  origineel en van de proxy.
 - H.264 op 360p met AAC, miniaturen, voortgang en optionele Intel-videoversnelling.
 - Originele `.ts` voor VLC en de kleinere `.mp4` afzonderlijk downloaden.
 - Logboek en ingebouwde diagnose voor FTP, opslag en video-encoding.
@@ -166,7 +168,7 @@ data/2026-12-30/
   Journaal_20261230_2000.thm    Humax-miniatuur, indien aanwezig
   Journaal_20261230_2000.mp4    360p-video
   Journaal_20261230_2000.jpg    Miniatuur voor de webinterface
-  Journaal_20261230_2000.json   Metadata, bron, vergrendeling en conversiestatus
+  Journaal_20261230_2000.json   Programma, media-analyse, bron, slot en conversiestatus
 ```
 
 Kies **Instellingen → Algemeen → Opslag → Mapstructuur** of stel
@@ -203,6 +205,14 @@ alleen de lokale mappen opnieuw te lezen. Bij deze scans ruimt Recorder ook
 eigen tijdelijke `.humax-part`-bestanden van afgebroken downloads op.
 Er is geen periodieke scan, zodat
 de NAS-schijven in rust kunnen gaan. Zie [bestandsbeheer en herstel](INSTALLATIE.md#5-bewaren-en-herstellen).
+
+### Opname-informatie
+
+Klik in **Opnames** rechts op het **ⓘ** bij een opname. **Programma** toont
+de beschikbare gidsinformatie uit de gelijknamige `.hmt`. **Media** toont
+de eigenschappen van de originele `.ts` en **Proxy** die van de `.mp4`,
+waaronder resolutie, framerate, beeldopbouw en geluidssporen.
+Zie [opname-informatie en bestaande opnames](INSTALLATIE.md#opname-informatie).
 
 ## Instellingen
 
