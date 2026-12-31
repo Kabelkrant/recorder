@@ -280,7 +280,7 @@ Recorder en controleer de rechten na het opslaan nogmaals.
    met **Enter** open je de geselecteerde opname. Het slotje rechts bedien
    je apart. **Origineel voor VLC** levert
    de ongewijzigde `.ts`. De browser speelt de 360p-versie. De eerste
-   audiostream wordt naar AAC omgezet indien aanwezig. Extra geluidssporen
+   audiostream wordt indien aanwezig gekopieerd of omgezet naar AAC. Extra geluidssporen
    en ondertiteling blijven alleen in het origineel. Bij een conversiefout
    kun je opnieuw proberen via de opname.
 5. Controleer onder **Instellingen** de dagelijkse tijdvakken. Standaard is
@@ -320,6 +320,54 @@ gemiddelde snelheid over die periode.
 De webinterface vraagt tijdens het verwerken elke seconde de voortgang
 op uit het geheugen. Daarvoor leest Recorder geen opnamebestanden en
 schrijft het geen voortgang naar schijf.
+
+### Meten en begrenzen
+
+Onder **Instellingen → Videoconversie** gelden de volgende keuzes voor
+nieuwe conversies. Bestaande MP4’s en lopende conversies blijven intact.
+
+- **Maximale conversiesnelheid** (`PROXY_SPEED`): `0` is onbeperkt.
+  `1`, `2` en `4` begrenzen met FFmpeg `-readrate` het inlezen van de
+  lokale opname. Bij `2` duurt een uur video ongeveer een halfuur of langer.
+  Dit kan de piekbelasting verlagen. Korte pieken blijven mogelijk en de
+  totale CPU-tijd kan gelijk blijven. Downloads hebben een eigen tempo.
+- **Geluid** (`PROXY_AUDIO`): `auto` kopieert de eerste audiostream als
+  het AAC-LC is met één of twee kanalen en 44,1 of 48 kHz. De oorspronkelijke
+  bitrate blijft dan behouden. Bij andere formaten, zoals MP2, gebruikt
+  Recorder AAC snel. Mislukt de conversie met gekopieerd geluid, dan probeert
+  Recorder bij een FFmpeg- of validatiefout dezelfde videoroute met AAC snel.
+  `fast` en `standard` zetten geluid altijd om naar AAC-stereo op 96 kbit/s.
+  De snelle encoder kan iets anders klinken. Kies `standard` voor de
+  audiomethode van bèta 6. Een opname zonder geluid blijft stil.
+- **Intel-voorkeur** (`INTEL_PREFERENCE`): `qsv` begint met Quick Sync,
+  `vaapi` met VAAPI. Bij een fout probeert Recorder de andere geschikte
+  Intel-route. **Hardware verplicht** blijft CPU-terugval voor video uitsluiten.
+
+Gebruik **Prestatietest starten** als er geen conversie of andere taak loopt.
+De Humax mag uit staan. De test maakt in `/tmp` zes seconden 1080i50 met
+bewegend testbeeld en synthetisch MP2-stereogeluid. Houd minstens 64 MB
+vrij. De test draait zonder snelheidslimiet en gebruikt tijdelijk CPU-tijd,
+ook bij **Hardware verplicht**. De videowachtrij wacht tot de meting klaar is.
+
+Met een toegankelijk renderapparaat test Recorder Quick Sync en VAAPI
+afzonderlijk. Per route vergelijkt het Bob op 360p met beide AAC-encoders
+en twee proeven met AAC snel. Die proeven nemen steeds het bovenste veld
+van elk paar. Bij 960×540 blijft de verticale resolutie van dat veld
+behouden; bij 640×360 wordt ook verticaal verkleind. De meegeleverde
+Intel-filters kunnen geen los veld selecteren. Voor die twee proeven gaan
+de beelden daarom naar de CPU voor veldselectie en schalen en terug naar
+de GPU voor encoding. Zonder renderapparaat test Recorder alleen de CPU
+met YADIF en veldselectie. De uitvoer moet 25 progressieve beelden per
+seconde met geluid bevatten. De test past geen instellingen aan.
+
+**CPU** toont de gemiddelde belasting van FFmpeg, waarbij 100% één kern is.
+**CPU-tijd** telt gebruikers- en systeemtijd van het FFmpeg-proces op.
+**CPU-s/uur** rekent die tijd om naar één uur bronvideo. Vergelijk bij
+voorkeur dezelfde videoroute en resolutie. De korte proef is indicatief:
+opstartkosten, bronmateriaal en andere taken beïnvloeden de uitkomst.
+Het logboek toont ook de CPU-tijd van de geslaagde FFmpeg-poging bij echte
+opnames. De afzonderlijke gemiddelde conversiesnelheid omvat ook eventuele
+eerdere pogingen en het maken van de miniatuur.
 
 ### Synchronisatie stoppen
 
@@ -380,8 +428,20 @@ Dit staat los van automatisch verwijderen van opnames (`AUTO_DELETE`).
 
 Nieuwe conversies gebruiken een verborgen werkmap `.recorder-video-xxxxxxxx`.
 De opstartscan ruimt achtergebleven eigen werkmappen op als ze niet vergrendeld
-zijn en alleen de verwachte tijdelijke bestanden bevatten. Oudere mappen met
-alleen de prefix `.recorder-` blijven staan omdat ze niet eenduidig herkenbaar zijn.
+zijn en alleen de verwachte tijdelijke bestanden bevatten.
+
+**Oude proxyrestanten (t/m bèta 4)** worden uitsluitend op verzoek opgeruimd.
+Zorg dat er geen oude container meer draait. Kies **Instellingen →
+Videoconversie → Restanten zoeken**. Bekijk de paden, datum en grootte
+voordat je **Getoonde restanten verwijderen** bevestigt. De lijst is vijf
+minuten geldig. Verwijderen is definitief.
+
+Recorder zoekt naar `.recorder-xxxxxxxx` met uitsluitend een `proxy.mp4`
+van minstens een uur oud en de herkenbare kop van een onvoltooide FFmpeg-MP4.
+Map en bestand moeten van de Recorder-gebruiker zijn. Koppelingen, bezette
+bestanden, gewijzigde resultaten en onbekende inhoud worden overgeslagen.
+Een volgende zoekopdracht vervangt de vorige lijst. De controle staat los
+van `AUTO_DELETE` en raakt geen gewone MP4’s naast opnames.
 
 ### Slaapstand van de NAS
 

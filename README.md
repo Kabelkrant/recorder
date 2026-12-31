@@ -131,8 +131,9 @@ of [download het volledige Quick Sync-voorbeeld](https://raw.githubusercontent.c
 | Hardware verplicht | `"required"` | Alleen volledige versnelling. Bij een fout blijft de opname beschikbaar en kun je de conversie opnieuw proberen. |
 
 Bij volledige versnelling doet de Intel-gpu het decoderen, de-interlacen,
-schalen en H.264-encoderen. Recorder probeert voor geschikte bronnen Quick
-Sync en daarna zo nodig VAAPI. **Quick Sync + CPU** in de test of het logboek
+schalen en H.264-encoderen. Recorder probeert voor geschikte bronnen standaard
+Quick Sync vóór VAAPI. Je kunt de volgorde omdraaien via **Intel-voorkeur**.
+**Quick Sync + CPU** in de test of het logboek
 betekent dat alleen de encoder op de gpu draait. Voor **Hardware verplicht**
 moet minstens één van de twee volledige 1080i-tests slagen. De ondersteuning
 hangt ook af van het bronformaat, de gpu en de driver.
@@ -141,6 +142,19 @@ De CPU verzorgt onder andere audio, het inlezen van de bron en het schrijven
 van de MP4. Recorder probeert bij volledige versnelling de miniatuur via
 VAAPI te maken. Lukt dat niet, dan haalt hij één beeld uit de 360p-MP4 met
 de CPU. Ook dit kan in de stand **Hardware verplicht**.
+
+### CPU-gebruik bij conversies
+
+Onder **Instellingen → Videoconversie** kun je het leestempo van FFmpeg
+begrenzen en de audiomethode kiezen. Standaard neemt Recorder geschikt
+AAC-geluid rechtstreeks over. Voor bijvoorbeeld MP2 gebruikt het de snelle
+AAC-encoder. De standaardencoder van eerdere versies blijft beschikbaar.
+
+De aparte **Prestatietest** vergelijkt beide AAC-encoders en het gebruik
+van één veld van een 1080i50-testbeeld bij 360p25 en 540p25. De test toont
+onder andere CPU-seconden per uur video. De veldproeven gebruiken CPU-filters
+en gelden uitsluitend voor de test. Gewone proxy’s blijven 360p.
+Zie [meten en begrenzen](INSTALLATIE.md#meten-en-begrenzen).
 
 ## Mapstructuur en bijbestanden
 
@@ -216,6 +230,9 @@ of de standaard. Een gewone herstart leest geen gewijzigd Compose-bestand.
 | `AUTO_DELETE` | `false` | `true` of `false`. Verwijder lokale, onvergrendelde opnames nadat de bron lang genoeg ontbreekt en twee controles dat bevestigen. |
 | `RETENTION_DAYS` | `7` | Bewaartermijn na de eerste bevestigde afwezigheid, 1–3650 dagen van 24 uur. |
 | `QUICK_SYNC` | `false` | `false`: CPU; `true`: Intel met CPU-terugval; `required`: volledige hardwareversnelling verplicht. Voor Intel is de [apparaatkoppeling](#intel-quick-sync) nodig. |
+| `INTEL_PREFERENCE` | `qsv` | Eerst `qsv` (Quick Sync) of eerst `vaapi` proberen. Geldt voor volledige Intel-routes. |
+| `PROXY_SPEED` | `0` | Leestempo bij proxyconversie: `0` onbeperkt, `1`, `2` of `4` maal realtime. |
+| `PROXY_AUDIO` | `auto` | `auto` kopieert passend AAC-geluid, anders AAC snel. `fast` en `standard` zetten het geluid altijd om met de snelle of standaard AAC-encoder. |
 | `WEB_BIND` | `auto` | Met `FTP_ACTIVE_IP` luistert Recorder op alle IPv4-interfaces in de container; zonder terugbeladres op localhost. In hostmodus kies je expliciet een eigen LAN-adres. |
 | `WEB_PORT` | `8045` | Interne HTTP-poort, 1024–65535 behalve 51000–51003. Bij bridge wijzig je de externe poort via `ports:`. |
 | `WEB_ACCESS_CODE` / `WEB_ACCESS_CODE_FILE` | Automatisch gegenereerd | Toegangscode van 24–128 afdrukbare ASCII-tekens zonder spaties, of een bestandspad in de container. |

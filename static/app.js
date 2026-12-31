@@ -17,7 +17,7 @@ function toast(text) {
   timer = setTimeout(() => $("toast").hidden = true, 5000);
 }
 
-async function post(path, body = {}) {
+async function post(path, body = {}, onResult) {
   try {
     const res = await fetch("/api/" + path, {method:"POST",
       headers:{"Content-Type":"application/json","X-Humax":"1"}, body:JSON.stringify(body)});
@@ -26,6 +26,7 @@ async function post(path, body = {}) {
       toast([400,409].includes(res.status) ? await res.text() : `Opdracht mislukt (${res.status})`);
       return false;
     }
+    if (onResult) onResult(await res.json());
     if (path==="logout" || path==="access") location.replace("/");
     else await refresh();
     return true;
@@ -300,6 +301,7 @@ function logs() {
 }
 
 const generalFields=["host","ftpPort","activeIp","timezone","minutes","days","layout"];
+const videoFields=["encoder","intel","audio","speed"];
 function showSources() {
   const targets={windows:"schedule"};
   document.querySelectorAll("[data-source]").forEach(label=>{
@@ -310,7 +312,7 @@ function showSources() {
     label.classList.toggle("managed",locked);
   });
   $("managed").hidden=!Object.keys(state.locked).length;
-  $("videoOptions").querySelector("button").disabled=!!state.locked.encoder;
+  $("videoOptions").querySelector("button").disabled=videoFields.every(k=>state.locked[k]);
   $("listener").querySelector("button").disabled=!!(state.locked.bind && state.locked.port);
   $("options").querySelector(".accent").disabled=[...generalFields,"pin","cleanup","windows"].every(k=>state.locked[k]);
   $("restart").hidden=!state.restart;
@@ -322,6 +324,33 @@ async function saveChanges(values) {
     !state.locked[key] && JSON.stringify(value)!==JSON.stringify(state.options[key])));
   if (!Object.keys(edits).length) { toast("Geen wijzigingen"); return false; }
   return post("options",edits);
+}
+
+let reviewCode, lastBenchmark;
+function performanceResult() {
+  const report=state.benchmark;
+  const running=state.activity==="Prestatietest";
+  $("benchmark").disabled=!!state.activity || state.items.some(i=>i.proxy==="bezig");
+  $("benchStatus").textContent=running ? "Prestatietest loopt…" :
+    report?.error || (report ? `Laatste meting: ${new Date(report.time).toLocaleString("nl-NL")}` :
+    "Start als er geen conversie of synchronisatie loopt.");
+  $("benchTable").hidden=running || !report?.rows?.length;
+  if ($("benchTable").hidden || lastBenchmark===JSON.stringify(report)) return;
+  lastBenchmark=JSON.stringify(report);
+  $("benchRows").replaceChildren(...report.rows.map(r=>{
+    const row=node("tr");
+    for (const value of [r.route,r.method,r.height+"p25",r.audio]) row.append(node("td",value));
+    if (r.error) {
+      const error=node("td",`Mislukt (${r.error})`);
+      error.colSpan=5;
+      row.append(error);
+    } else {
+      const fmt=n=>n.toLocaleString("nl-NL");
+      for (const value of [fmt(r.speed)+"×",fmt(r.load)+"%",fmt(r.cpu)+" s",fmt(r.perHour),size(r.size)])
+        row.append(node("td",value));
+    }
+    return row;
+  }));
 }
 
 let refreshId=0;
@@ -339,11 +368,12 @@ async function refresh() {
     if (first) {
       opts.windows.forEach(w=>slot(...w));
       $("cleanup").checked=opts.cleanup;
-      $("encoder").value=opts.encoder;
+      for (const id of videoFields) $(id).value=opts[id];
       for (const id of [...generalFields,"bind","port"]) $(id).value=opts[id];
     }
     showSources();
     summary();
+    performanceResult();
     $("limit").textContent=opts.minutes;
     $("pin").placeholder=state.pin_set ? "Ingesteld" : "Vier cijfers";
     $("scan").disabled=$("sync").disabled=$("diagnose").disabled=$("videoTest").disabled=!!state.activity;
@@ -388,6 +418,43 @@ $("scan").onclick=async()=>{
 $("diagnose").onclick=()=>post("start/diagnose");
 $("logout").onclick=()=>post("logout");
 $("videoTest").onclick=()=>post("start/video");
+$("benchmark").onclick=async()=>{
+  $("benchmark").disabled=true;
+  if (!await post("start/benchmark")) performanceResult();
+};
+$("findOld").onclick=async()=>{
+  $("findOld").disabled=true;
+  $("reviewOld").hidden=true;
+  reviewCode=null;
+  await post("remnants",{},result=>{
+    reviewCode=result.review;
+    const total=result.files.reduce((sum,f)=>sum+f.size,0);
+    $("oldCount").textContent=result.files.length ?
+      `Gevonden: ${result.files.length} · ${size(total)}. De controle is vijf minuten geldig.` :
+      "Geen herkenbare oude restanten gevonden.";
+    $("oldFiles").replaceChildren(...result.files.map(f=>{
+      const entry=node("li",f.path);
+      entry.append(node("small",`${size(f.size)} · ${new Date(f.modified*1000).toLocaleString("nl-NL")}`));
+      return entry;
+    }));
+    $("reviewOld").hidden=false;
+    $("removeOld").hidden=!reviewCode;
+  });
+  $("findOld").disabled=false;
+};
+$("removeOld").onclick=async()=>{
+  if (!reviewCode || !confirm("Alle getoonde tijdelijke proxybestanden definitief verwijderen? Controleer eerst of er geen oudere Recorder meer draait.")) return;
+  const confirmCode=reviewCode;
+  reviewCode=null;
+  $("removeOld").hidden=true;
+  $("findOld").disabled=true;
+  $("oldFiles").replaceChildren();
+  $("oldCount").textContent="Opnieuw controleren…";
+  if (!await post("remnants",{confirm:confirmCode},result=>{
+    $("oldCount").textContent=`Verwijderd: ${result.removed} (${size(result.size)}). Overgeslagen: ${result.skipped}.`;
+  })) $("oldCount").textContent="Zoek opnieuw om de actuele lijst te bekijken.";
+  $("findOld").disabled=false;
+};
 const sections=["general","video","server"];
 for (const section of sections) {
   $(section+"Tab").onclick=()=>{
@@ -399,7 +466,13 @@ for (const section of sections) {
 }
 $("videoOptions").onsubmit=async e=>{
   e.preventDefault();
-  if (await post("video",{encoder:$("encoder").value})) toast("Opgeslagen voor de volgende conversie");
+  const edits={};
+  for (const id of videoFields) {
+    const value=id==="speed" ? Number($(id).value) : $(id).value;
+    if (!state.locked[id] && state.options[id]!==value) edits[id]=value;
+  }
+  if (!Object.keys(edits).length) return toast("Geen wijzigingen");
+  if (await post("video",edits)) toast("Opgeslagen voor de volgende conversie");
 };
 $("close").onclick=()=>$("player").close();
 $("player").onclose=()=>{ video.removeAttribute("src"); video.load(); };

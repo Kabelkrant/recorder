@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
@@ -22,6 +23,7 @@ import sidecar as sc
 import library as lib
 import media
 import preferences as pref
+import remnants
 
 app = Flask(__name__)
 app.config.update(MAX_CONTENT_LENGTH=8192, SECRET_KEY=secrets.token_bytes(32),
@@ -30,6 +32,8 @@ app.config.update(MAX_CONTENT_LENGTH=8192, SECRET_KEY=secrets.token_bytes(32),
                   SESSION_REFRESH_EACH_REQUEST=False)
 busy = threading.Lock()
 video_wakeup = threading.Event()
+video_guard = threading.Lock()
+review = None
 activity = None
 sync_guard = threading.Lock()
 sync_process = None
@@ -144,7 +148,7 @@ def overview():
                    options=opts, sources=sources, locked=pref.LOCKS, pin_set=pin_set,
                    restart=running != pref.listener(opts),
                    report=lib.get("diagnose"), qsv=media.qsv_available(),
-                   video_test=lib.get("video_test"), conversion=media.progress(),
+                   video_test=lib.get("video_test"), benchmark=lib.get("benchmark"), conversion=media.progress(),
                    download=download_status(), free=lib.free_bytes)
 
 
@@ -198,7 +202,8 @@ def settings():
         return "Wacht tot de huidige taak klaar is.", 409
     try:
         stored = lib.local_options()
-        stored.pop("encoder", None)
+        for key in pref.VIDEO:
+            stored.pop(key, None)
         pin = body.pop("pin", None)
         opts = lib.options(stored | body)
         address = pref.listener(opts)
@@ -241,10 +246,13 @@ def access():
 
 @app.post("/api/video")
 def video_options():
-    body = changes({"encoder"})
-    lib.put("encoder", body["encoder"])
-    lib.log({"cpu": "Conversie via CPU ingesteld", "auto": "Intel met CPU-terugval",
-             "required": "Volledige videoversnelling verplicht, geen CPU-terugval"}[body["encoder"]], "Video")
+    body = changes(pref.VIDEO)
+    lib.put_many(body)
+    opts = lib.options()
+    mode = {"cpu": "Alleen CPU", "auto": "Intel met CPU-terugval",
+            "required": "Hardware verplicht, geen CPU-terugval"}[opts["encoder"]]
+    speed = f"{opts['speed']}×" if opts["speed"] else "onbeperkt"
+    lib.log(f"{mode} · {speed} · audio: {opts['audio']} · voorkeur: {opts['intel']}", "Video")
     return "", 204
 
 
@@ -257,6 +265,41 @@ def change(number, action):
     except (KeyError, ValueError, FileNotFoundError):
         abort(404)
     return "", 204
+
+
+@app.post("/api/remnants")
+def old_proxies():
+    global review
+    body = request.get_json()
+    if not isinstance(body, dict) or body.keys() - {"confirm"}:
+        abort(400, "Ongeldige opdracht.")
+    if not busy.acquire(False):
+        abort(409, "Wacht tot de huidige taak klaar is.")
+    try:
+        if not body:
+            review = None
+            found = remnants.check(lib.DATA)
+            code = secrets.token_hex(16) if found else None
+            if found:
+                review = code, time.monotonic() + 300, found
+            return jsonify(review=code, files=[{"path": path, "size": file.size, "modified": file.modified//10**9}
+                                              for path, (_, file) in found.items()])
+        if not review or body["confirm"] != review[0] or time.monotonic() >= review[1]:
+            abort(409, "De controle is verlopen. Zoek opnieuw naar oude proxy’s.")
+        approved = review[2]
+        review = None
+        with humax.sync_lock(lib.DATA), sc.locked(lib.DATA):
+            removed = remnants.check(lib.DATA, approved)
+            lib.free_bytes = shutil.disk_usage(lib.DATA).free
+        total = sum(file.size for _, file in removed.values())
+        skipped = len(approved) - len(removed)
+        lib.log(f"Oude proxyrestanten: {len(removed)} verwijderd ({total/1e6:.1f} MB), "
+                f"{skipped} overgeslagen.", "Opschoning")
+        return jsonify(removed=len(removed), skipped=skipped, size=total)
+    except (OSError, ValueError):
+        abort(409, "Controleer de maprechten en of er een synchronisatie actief is. Zoek daarna opnieuw.")
+    finally:
+        busy.release()
 
 
 @app.get("/media/<number>/<kind>")
@@ -332,6 +375,9 @@ def execute(kind, end):
         if kind == "Videotest":
             media.test_video()
             return
+        if kind == "Prestatietest":
+            lib.put("benchmark", media.benchmark())
+            return
         lib.log(f"{kind} gestart tot {datetime.fromtimestamp(end):%H:%M}.")
         cmd = [sys.executable, "-u", str(Path(__file__).with_name("worker.py")), str(end)]
         with sync_guard:
@@ -354,8 +400,12 @@ def execute(kind, end):
         else:
             lib.log("Synchronisatie afgerond." if not proc.returncode else "Synchronisatie niet volledig.")
     except Exception as exc:
+        if kind == "Prestatietest":
+            lib.put("benchmark", {"error": "Test onderbroken. Controleer het logboek en /tmp."})
         lib.log("Taak afgebroken: " + type(exc).__name__, "Systeem")
     finally:
+        if kind == "Prestatietest":
+            video_guard.release()
         with sync_guard:
             sync_process = None
             download = None
@@ -366,6 +416,9 @@ def execute(kind, end):
 def launch(kind, end=None):
     global activity
     if not busy.acquire(False):
+        return False
+    if kind == "Prestatietest" and not video_guard.acquire(False):
+        busy.release()
         return False
     activity = kind
     threading.Thread(target=execute, args=(kind, end), daemon=True).start()
@@ -388,7 +441,7 @@ def stop_sync():
 
 @app.post("/api/start/<kind>")
 def manual(kind):
-    tasks = {"diagnose": "Diagnose", "sync": SYNC_TASKS[0], "video": "Videotest",
+    tasks = {"diagnose": "Diagnose", "sync": SYNC_TASKS[0], "video": "Videotest", "benchmark": "Prestatietest",
              "scan": "Bibliotheek scannen"}
     if kind not in tasks:
         abort(404)
@@ -396,7 +449,7 @@ def manual(kind):
     if kind == "sync" and not lib.configured(opts):
         return "Stel eerst het Humax-adres en de FTP-pincode in.", 400
     if not launch(tasks[kind], time.time() + opts["minutes"] * 60):
-        return "Er loopt al een taak.", 409
+        return "Er loopt al een taak of conversie.", 409
     return "", 202
 
 
@@ -418,8 +471,9 @@ def loop(video=False):
         try:
             if video:
                 video_wakeup.clear()
-                if media.process_next():
-                    continue
+                with video_guard:
+                    if media.process_next():
+                        continue
             else:
                 schedule(datetime.now())
         except Exception as exc:

@@ -1,6 +1,7 @@
 """Optionele ontwikkeltest: Playwright met Chromium. Geen verbinding met echte hosts."""
 import json
-from playwright.sync_api import sync_playwright
+from unittest.mock import patch
+from playwright.sync_api import expect, sync_playwright
 from test_container import ContainerTests
 import library as lib
 import media
@@ -47,7 +48,7 @@ if __name__ == "__main__":
                 page.get_by_role("button", name="Vernieuw", exact=True).click()
             assert scan.value.status == 202
             rows = page.locator("#recordings > li")
-            rows.first.locator(".thumbnail img").evaluate("img => img.decode()")
+            expect(rows.first.locator("img")).to_have_js_property("naturalWidth",160)
             assert rows.count() == 2
             assert "120 min" in rows.first.inner_text()
             assert "In wachtrij" in rows.last.inner_text()
@@ -58,7 +59,7 @@ if __name__ == "__main__":
             poster.write_bytes(test.movie.with_suffix(".jpg").read_bytes())
             lib.publish_poster(converting, poster)
             page.evaluate("refresh()")
-            rows.last.locator(".thumbnail img").evaluate("img => img.decode()")
+            expect(rows.last.locator("img")).to_have_js_property("naturalWidth",160)
             assert "Proxy maken" in rows.last.inner_text()
             assert rows.last.locator(".play, .quality").count() == 0
             assert rows.first.locator(".play").count() == 1
@@ -88,7 +89,7 @@ if __name__ == "__main__":
             with page.expect_response("**/api/progress"):
                 media._progress.report({"out_time_us":"48000000", "speed":"2x"})
                 server.worker_line(lib.DOWNLOADING + json.dumps({**job,"received":1500000000,"ms":150000}))
-            page.wait_for_function("document.querySelector('.download progress').value===50")
+            expect(download.locator("progress")).to_have_js_property("value",50)
             assert conversion.locator("progress").evaluate("p=>p.value") == 48
             assert page.evaluate("beforeUpdate===document.activeElement && beforeUpdate.parentNode.classList.contains('incoming')")
             stop = page.get_by_role("button", name="Synchronisatie stoppen")
@@ -169,14 +170,41 @@ if __name__ == "__main__":
             assert page.locator("#port").is_enabled()
             page.click("#videoTab")
             page.select_option("#encoder", "auto")
+            page.select_option("#speed", "2")
+            page.select_option("#audio", "fast")
+            page.select_option("#intel", "vaapi")
             with page.expect_response("**/api/video"):
                 page.click("#videoOptions button")
             assert lib.options()["encoder"] == "auto"
+            assert lib.options()["speed"] == 2 and lib.options()["audio"] == "fast" and lib.options()["intel"] == "vaapi"
             page.select_option("#encoder", "required")
             with page.expect_response("**/api/video"):
                 page.click("#videoOptions button")
             assert lib.options()["encoder"] == "required"
             assert len(lib.options()["windows"]) == 2
+            result = {"time":"2026-12-31T12:00:00","rows":[
+                {"route":"Intel Quick Sync","method":"Veld via CPU","height":540,"audio":"AAC snel",
+                 "cpu":1.5,"load":75,"speed":3,"perHour":900,"size":800000},
+                {"route":"Intel VAAPI","method":"Bob","height":360,"audio":"AAC snel","error":"ValueError"}]}
+            with patch.object(media,"benchmark",return_value=result):
+                with page.expect_response("**/api/start/benchmark"):
+                    page.click("#benchmark")
+                page.wait_for_selector("#benchRows tr",timeout=7000)
+            assert "540p25" in page.inner_text("#benchRows") and "75%" in page.inner_text("#benchRows")
+            assert "Mislukt" in page.inner_text("#benchRows")
+            old = test.old_movie(".recorder-abc12_34")
+            page.click("#findOld")
+            page.wait_for_selector("#removeOld")
+            assert old.parent.name in page.inner_text("#oldFiles")
+            page.once("dialog",lambda dialog:dialog.dismiss())
+            page.click("#removeOld")
+            assert old.exists()
+            page.once("dialog",lambda dialog:dialog.accept())
+            page.click("#removeOld")
+            expect(page.locator("#oldCount")).to_contain_text("Verwijderd: 1")
+            assert not old.exists()
+            page.set_viewport_size({"width":375,"height":810})
+            assert page.evaluate("document.body.scrollWidth") <= 375
             page.click("text=Logboek")
             page.wait_for_selector("#events span")
             page.set_viewport_size({"width": 375, "height": 810})

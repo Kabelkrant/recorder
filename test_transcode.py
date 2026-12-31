@@ -11,14 +11,15 @@ import transcode as tc
 
 class VideoTests(unittest.TestCase):
     def test_interlaced_and_anamorphic(self):
-        stream = {"codec_name": "h264", "display_aspect_ratio": "16:9",
+        stream = {"codec_type":"video", "codec_name": "h264", "display_aspect_ratio": "16:9",
                   "width": 1440, "height": 1080, "field_order": "tt"}
         with patch.object(subprocess, "check_output", return_value=json.dumps({
                 "streams": [stream], "format": {"duration": "90.5"}})):
             info = tc.probe(Path("test.ts"))
-        self.assertEqual(info, {"width": 640, "duration": 90.5, "decoder": "h264_qsv", "fields": "tt"})
+        self.assertEqual(info, {"width": 640, "duration": 90.5, "decoder": "h264_qsv", "fields": "tt", "audio":None})
         with patch.object(media, "qsv_available", return_value=True):
             self.assertEqual(media.routes("required", info), ["qsv", "vaapi"])
+            self.assertEqual(media.routes("required", info, "vaapi"), ["vaapi", "qsv"])
             self.assertEqual(media.routes("required", {**info, "fields": "unknown"}), ["vaapi"])
             with self.assertRaises(media.HardwareRequired):
                 media.routes("required", {})
@@ -36,7 +37,7 @@ class VideoTests(unittest.TestCase):
         self.assertNotIn("deinterlace", filters)
 
     def test_sd_without_duration(self):
-        stream = {"codec_name": "mpeg2video", "display_aspect_ratio": "4:3",
+        stream = {"codec_type":"video", "codec_name": "mpeg2video", "display_aspect_ratio": "4:3",
                   "width": 720, "height": 576, "field_order": "bb"}
         with patch.object(subprocess, "check_output", return_value=json.dumps({"streams":[stream]})):
             info = tc.probe(Path("test.ts"))
@@ -54,6 +55,8 @@ class VideoTests(unittest.TestCase):
                      progress)
         self.assertEqual(progress.snapshot()["seconds"], 2)
         self.assertEqual(progress.snapshot()["speed"], 1.25)
+        self.assertGreater(progress.wall, 0)
+        self.assertGreaterEqual(progress.cpu, 0)
         self.assertIsNone(progress.snapshot()["percent"])
         progress = tc.Progress("movie", 10)
         progress.report({"out_time_us":"N/A", "speed":"N/A"})
@@ -65,6 +68,62 @@ class VideoTests(unittest.TestCase):
         self.assertEqual(progress.snapshot()["seconds"], 0)
         with self.assertRaises(subprocess.CalledProcessError):
             tc.run_video([sys.executable, "-c", "raise SystemExit(1)"], progress)
+        with self.assertRaises(subprocess.SubprocessError):
+            tc.run_video([sys.executable, "-c", "import time; time.sleep(20)"], progress, timeout=.1)
+
+    def test_audio_probe_and_fallback(self):
+        video = {"codec_type":"video","codec_name":"h264","width":1920,"height":1080}
+        audio = {"codec_type":"audio","codec_name":"aac","channels":2,"sample_rate":"48000","profile":"LC"}
+        streams = [audio, video, {**audio, "channels":6}]
+        with patch.object(subprocess, "check_output", return_value=json.dumps({"streams":streams})):
+            info = tc.probe("test.ts")
+        self.assertEqual(tc.audio_mode(info,"auto"),"copy")
+        for mode in ("standard","fast"):
+            self.assertEqual(tc.audio_mode(info,mode),mode)
+        self.assertEqual(tc.audio_mode({},"auto"),"fast")
+        self.assertEqual(tc.audio_mode({"audio":None},"auto"),"none")
+        for change in ({"channels":6},{"codec_name":"mp2"},{"codec_name":"aac_latm"},
+                       {"sample_rate":"32000"},{"profile":"HE-AAC"}):
+            self.assertEqual(tc.audio_mode({"audio":audio|change},"auto"),"fast")
+        job = tc.Progress("demo",10)
+        with patch.object(media,"encode",side_effect=[ValueError(),10]) as encode, \
+             patch.object(media.lib,"log"), patch.object(Path,"unlink"):
+            result = media.make_proxy({"title":"Test"},Path("test.ts"),Path("test.mp4"),["qsv"],
+                                      info,job,{"speed":2,"audio":"auto"})
+        self.assertEqual(result,(10,"qsv","fast"))
+        self.assertEqual([(c.args[2],c.kwargs["audio"],c.kwargs["speed"]) for c in encode.call_args_list],
+                         [("qsv","copy",2),("qsv","fast",2)])
+
+    def test_rate_option_and_field_isolation(self):
+        meta = {"format":{"duration":1},"streams":[{"codec_name":"h264","width":640,"height":360}]}
+        with patch.object(subprocess, "run") as run, patch.object(subprocess,"check_output",return_value=json.dumps(meta)):
+            for speed in (4,2,1,0):
+                tc.encode(["-i","test.ts"],"test.mp4","vaapi",info={"width":640},speed=speed)
+                args = run.call_args.args[0]
+                self.assertIn("fast",args)
+                self.assertEqual(args.count("-readrate"),int(bool(speed)))
+                if speed:
+                    self.assertLess(args.index("-readrate"),args.index("-i"))
+                    self.assertEqual(args[args.index("-readrate")+1],str(speed))
+            with self.assertRaises(ValueError):
+                tc.encode(["-i","test.ts"],"test.mp4","cpu",test_field=540)
+        for route in ("qsv","vaapi"):
+            self.assertIn("hwdownload,format=nv12,field=top,scale=960:540",tc.field_filter(route,540))
+            self.assertIn("hwupload",tc.field_filter(route,360))
+
+    def test_benchmark_independent_results(self):
+        def encode(inputs, target, route, *, progress, **kwargs):
+            if route=="qsv":
+                raise ValueError()
+            progress.cpu, progress.wall = 1.5, 2
+            target.write_bytes(b"mp4")
+        with patch.object(media,"qsv_available",return_value=True), patch.object(media,"test_source"), \
+             patch.object(media,"encode",side_effect=encode):
+            rows = media.benchmark()["rows"]
+        self.assertEqual(len(rows),8)
+        self.assertTrue(all("error" in r for r in rows[:4]))
+        self.assertEqual([r["height"] for r in rows[4:]],[360,360,540,360])
+        self.assertEqual((rows[4]["load"],rows[4]["perHour"],rows[4]["speed"],rows[4]["size"]),(75,900,3,3))
 
     def test_diagnostics_cover_full_routes(self):
         info = {"width":640, "decoder":"h264_qsv", "fields":"tt", "duration":1}

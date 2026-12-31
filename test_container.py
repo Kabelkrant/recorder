@@ -1,6 +1,7 @@
 from datetime import datetime
 import errno
 import json
+import os
 from pathlib import Path
 import shutil
 import re
@@ -16,6 +17,7 @@ import humax
 import library as lib
 import media
 import preferences as pref
+import remnants
 import server
 import sidecar as sc
 
@@ -280,6 +282,102 @@ class ContainerTests(unittest.TestCase):
             self.assertEqual(encode.call_count, 1)
             self.assertEqual(encode.call_args.args[-1], "cpu")
 
+    def test_video_preferences(self):
+        opts = {"audio":"standard","speed":2,"intel":"vaapi","encoder":"required"}
+        self.assertEqual(self.post("video",opts).status_code,204)
+        self.assertEqual(self.post("options",{"days":14}).status_code,204)
+        lib.init()
+        self.assertTrue(opts.items() <= self.get().json["options"].items())
+        pref.OVERRIDES,pref.LOCKS = pref.environment({"PROXY_SPEED":"0"})
+        self.assertEqual(lib.options()["speed"],0)
+        self.assertEqual(self.post("video",{"speed":1,"intel":"qsv"}).status_code,409)
+        self.assertEqual(self.post("video",{"audio":"auto"}).status_code,204)
+        pref.OVERRIDES,pref.LOCKS = pref.environment({})
+        self.assertEqual(lib.options()["speed"],2)
+        for value in (True,3,5,-1,"1",None):
+            self.assertEqual(self.post("video",{"speed":value}).status_code,400)
+
+    def test_benchmark_excludes_conversion(self):
+        import threading
+        entered, release = threading.Event(), threading.Event()
+        def measure():
+            entered.set()
+            release.wait(5)
+            return {"rows":[]}
+        with server.video_guard:
+            self.assertEqual(self.post("start/benchmark").status_code,409)
+        with patch.object(media,"benchmark",side_effect=measure):
+            try:
+                self.assertEqual(self.post("start/benchmark").status_code,202)
+                self.assertTrue(entered.wait(2))
+                self.assertTrue(server.video_guard.locked())
+                self.assertEqual(self.post("start/scan").status_code,409)
+            finally:
+                release.set()
+                self.assertTrue(server.busy.acquire(timeout=5))
+                server.busy.release()
+        self.assertFalse(server.video_guard.locked())
+        self.assertEqual(self.get().json["benchmark"],{"rows":[]})
+
+    def old_movie(self, name):
+        folder = self.movie.parent / name
+        folder.mkdir()
+        proxy = folder / "proxy.mp4"
+        proxy.write_bytes(remnants.UNFINISHED+b"partial")
+        os.utime(proxy,(100,100))
+        return proxy
+
+    def test_review_only_removes_confirmed_unchanged_files(self):
+        one = self.old_movie(".recorder-1234ab_c")
+        two = self.old_movie(".recorder-22222222")
+        scannable = self.post("remnants").json
+        self.assertEqual(len(scannable["files"]),2)
+        self.assertTrue(one.is_file())
+        self.assertEqual(self.post("remnants",{"confirm":"wrong"}).status_code,409)
+        self.assertEqual(self.post("remnants",{"path":str(one)}).status_code,400)
+        two.write_bytes(remnants.UNFINISHED+b"changed")
+        os.utime(two,(100,100))
+        three = self.old_movie(".recorder-33333333")
+        approved = {"confirm":scannable["review"]}
+        result = self.post("remnants",approved).json
+        self.assertEqual((result["removed"],result["skipped"]),(1,1))
+        self.assertFalse(one.parent.exists())
+        self.assertTrue(two.exists() and three.exists() and self.movie.exists())
+        self.assertEqual(self.post("remnants",approved).status_code,409)
+        approved = {"confirm":self.post("remnants").json["review"]}
+        with patch.object(server.time,"monotonic",return_value=server.time.monotonic()+301):
+            self.assertEqual(self.post("remnants",approved).status_code,409)
+        self.post("logout")
+        self.assertEqual(self.post("remnants").status_code,401)
+
+    def test_remnants_exclusions(self):
+        real = self.old_movie(".recorder-00000000")
+        self.old_movie(".recorder-video-00000001")
+        extra = self.old_movie(".recorder-00000002")
+        (extra.parent/"keep").touch()
+        fresh = self.old_movie(".recorder-00000003")
+        os.utime(fresh,None)
+        complete = self.old_movie(".recorder-00000004")
+        complete.write_bytes(remnants.UNFINISHED[:32]+b"moov"+b"x"*100)
+        os.utime(complete,(100,100))
+        link = self.old_movie(".recorder-00000005")
+        link.unlink()
+        link.symlink_to(real)
+        (self.movie.parent/".recorder-00000006").symlink_to(real.parent,target_is_directory=True)
+        hard = self.old_movie(".recorder-00000007")
+        (self.movie.parent/"other.mp4").hardlink_to(hard)
+        with sc.locked(real.parent):
+            self.assertFalse(self.post("remnants").json["files"])
+        with patch.object(os,"geteuid",return_value=os.geteuid()+1):
+            self.assertFalse(self.post("remnants").json["files"])
+        with server.busy:
+            self.assertEqual(self.post("remnants").status_code,409)
+        review = self.post("remnants").json
+        self.assertEqual(len(review["files"]),1)
+        with humax.sync_lock(lib.DATA):
+            self.assertEqual(self.post("remnants",{"confirm":review["review"]}).status_code,409)
+        self.assertTrue(real.is_file())
+
     def test_compose_documentation(self):
         project = Path(__file__).parent
         readme = (project / "README.md").read_text()
@@ -341,7 +439,7 @@ class ContainerTests(unittest.TestCase):
 
     def test_hw_retry_and_live_progress(self):
         lib.put("encoder", "required")
-        def encode(inputs, target, route, *, info, progress):
+        def encode(inputs, target, route, *, info, progress, **kwargs):
             if route == "qsv":
                 target.write_bytes(b"partial")
                 raise ValueError()
@@ -664,6 +762,7 @@ runpy.run_module('worker', run_name='__main__')
             "HUMAX_PIN":str(secrets.randbelow(10000)).zfill(4),
             "WEB_BIND":"127.0.0.1", "WEB_PORT":"8050", "WEB_ACCESS_CODE":secrets.token_urlsafe(),
             "TZ":"Europe/Brussels", "QUICK_SYNC":"true", "AUTO_DELETE":"false",
+            "PROXY_AUDIO":"fast", "PROXY_SPEED":"4", "INTEL_PREFERENCE":"vaapi",
             "MANUAL_SYNC_MINUTES":"120", "SYNC_WINDOWS":"01:00-03:00, 13:15-14:00",
             "RETENTION_DAYS":"30", "FOLDER_LAYOUT":"YYYY/MM/DD",
         }
@@ -677,7 +776,7 @@ runpy.run_module('worker', run_name='__main__')
         self.assertEqual(data["options"]["encoder"],"auto")
         self.assertTrue(pref.SECRETS.isdisjoint(data["options"]))
         for key in pref.NAMES:
-            path = {"access":"access", "encoder":"video"}.get(key,"options")
+            path = "video" if key in pref.VIDEO else "access" if key=="access" else "options"
             self.assertEqual(self.post(path,{key:None}).status_code,409)
         self.assertFalse((lib.CONFIG/"ftp.json").exists())
         self.assertTrue(lib.get("options")["cleanup"])
@@ -716,7 +815,8 @@ runpy.run_module('worker', run_name='__main__')
                             ("FTP_ACTIVE_IP","127.0.0.1"), ("FTP_ACTIVE_IP","0.0.0.0"),
                             ("WEB_BIND","0.0.0.0"), ("WEB_PORT","80"), ("HUMAX_PIN",""),
                             ("MANUAL_SYNC_MINUTES","1"), ("RETENTION_DAYS","-2"),
-                            ("QUICK_SYNC","yes"), ("AUTO_DELETE","1"),
+                             ("QUICK_SYNC","yes"), ("AUTO_DELETE","1"),
+                             ("PROXY_SPEED","3"), ("PROXY_AUDIO","copy"), ("INTEL_PREFERENCE","cpu"),
                             ("SYNC_WINDOWS","09:00-11:00,10:30-12:00")]:
             with self.assertRaises(ValueError,msg=name):
                 pref.environment({name:value})

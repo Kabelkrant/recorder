@@ -11,8 +11,8 @@ import time
 import humax
 import library as lib
 import sidecar as sc
-from transcode import (FF, INTERLACED, LABELS, RENDER, TEST, TS, VAAPI, Progress,
-                       encode, probe, supports_qsv, va_filter)
+from transcode import (AUDIO, FF, INTERLACED, LABELS, RENDER, TEST, TS, VAAPI, Progress,
+                       audio_mode, encode, probe, supports_qsv, va_filter)
 
 _progress = None
 FF_ERRORS = (subprocess.SubprocessError, ValueError, KeyError, OSError)
@@ -53,7 +53,7 @@ class HardwareRequired(Exception):
     pass
 
 
-def routes(mode, info):
+def routes(mode, info, intel="qsv"):
     if mode == "cpu":
         return ["cpu"]
     paths = []
@@ -62,6 +62,8 @@ def routes(mode, info):
             paths.append("qsv")
         if info.get("width"):
             paths.append("vaapi")
+        if intel == "vaapi":
+            paths.reverse()
         if mode == "auto":
             paths.append("hybrid")
     if mode == "auto":
@@ -71,18 +73,28 @@ def routes(mode, info):
     return paths
 
 
-def make_proxy(row, source, movie, paths, info, progress):
+def make_proxy(row, source, movie, paths, info, progress, options):
+    audio = audio_mode(info, options["audio"])
+    speed = options["speed"]
     for route in paths:
-        progress.start(LABELS[route])
-        lib.log(f"360p gestart via {LABELS[route]}: {row['title']}", "Video")
-        try:
-            duration = encode(TS + ["-i", str(source)], movie, route, info=info, progress=progress)
-            return duration, route
-        except FF_ERRORS as exc:
-            if route == "cpu":
-                raise
-            lib.log(f"{LABELS[route]} mislukt ({type(exc).__name__}): {row['title']}", "Video")
-            movie.unlink(missing_ok=True)
+        while True:
+            progress.start(LABELS[route])
+            limit = f" · limiet {speed}×" if speed else ""
+            lib.log(f"360p gestart via {LABELS[route]} · {AUDIO[audio]}{limit}: {row['title']}", "Video")
+            try:
+                duration = encode(TS + ["-i", str(source)], movie, route, info=info, progress=progress,
+                                  speed=speed, audio=audio)
+                return duration, route, audio
+            except FF_ERRORS as exc:
+                movie.unlink(missing_ok=True)
+                if audio == "copy" and isinstance(exc, (subprocess.CalledProcessError, ValueError)):
+                    lib.log("Conversie met audiokopie mislukt, opnieuw met AAC snel.", "Video")
+                    audio = "fast"
+                    continue
+                if route == "cpu":
+                    raise
+                lib.log(f"{LABELS[route]} mislukt ({type(exc).__name__}): {row['title']}", "Video")
+                break
     raise HardwareRequired("Volledige videoversnelling mislukt")
 
 
@@ -92,12 +104,13 @@ def convert(row):
     for ext in sc.DERIVED:
         if sc.stamp(source.with_suffix(ext)) and not sc.owned(source, row, ext):
             raise FileExistsError("Onbekend bijbestand")
-    mode = lib.options()["encoder"]
+    options = lib.options()
+    mode = options["encoder"]
     reuse = row["duration"] and sc.owned(source, row, ".mp4")
     if not reuse and mode == "required" and not qsv_available():
         raise HardwareRequired("Intel-apparaat niet toegankelijk")
     info = {} if reuse else probe(source)
-    paths = [] if reuse else routes(mode, info)
+    paths = [] if reuse else routes(mode, info, options["intel"])
     stats = ""
     with sc.video_workspace(source.parent) as work:
         thumb = work / "preview.jpg"
@@ -124,9 +137,12 @@ def convert(row):
                     poster = True
             movie = outputs[".mp4"] = work / "proxy.mp4"
             try:
-                duration, route = make_proxy(row, source, movie, paths, info, job)
+                duration, route, audio = make_proxy(row, source, movie, paths, info, job, options)
                 elapsed = max(time.monotonic() - job.started, 0.001)
-                stats = f" in {elapsed:.1f} s (gemiddeld {duration / elapsed:.2f}×)"
+                stats = f" in {elapsed:.1f} s (gemiddeld {duration / elapsed:.2f}×) · {AUDIO[audio]}"
+                if job.wall:
+                    stats += (f" · FFmpeg: {job.cpu:.1f} CPU-s ({100*job.cpu/job.wall:.0f}%, "
+                              f"{3600*job.cpu/duration:.0f} CPU-s/uur video)")
             finally:
                 _progress = None
             # Behoud het oude metadataveld voor eerdere versies van Recorder.
@@ -159,16 +175,51 @@ def process_next():
     return True
 
 
-def test_source(path):
+def test_source(path, seconds=1):
     """Korte, lokale 1080i-bron voor dezelfde decoder en filters als bij tv-opnames."""
-    subprocess.run(FF + ["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25:duration=1",
+    subprocess.run(FF + ["-f", "lavfi", "-i", f"testsrc2=size=1920x1080:rate=50:duration={seconds}",
+                         "-f", "lavfi", "-i", f"anoisesrc=color=pink:seed=14:r=48000:duration={seconds}",
+                         "-vf", "tinterlace=mode=interleave_top", "-c:a", "mp2", "-ac", "2", "-b:a", "192k",
                          "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast",
                          "-flags", "+ilme+ildct", "-x264-params", "tff=1", "-f", "mpegts", str(path)],
-                   timeout=30, check=True, stderr=subprocess.DEVNULL)
+                   timeout=90, check=True, stderr=subprocess.DEVNULL)
     info = probe(path)
-    if info.get("width") != 640 or info.get("fields") not in INTERLACED:
+    if (info.get("width") != 640 or info.get("fields") not in INTERLACED
+            or (info.get("audio") or {}).get("codec_name") != "mp2"):
         raise ValueError("Ongeldige testbron")
+    info["frames"] = 25 * seconds
     return info
+
+
+def benchmark():
+    """Vergelijk op dezelfde lokale testbron; raak de bibliotheek niet aan."""
+    seconds = 6
+    results = []
+    report = {"time": datetime.now().isoformat(timespec="seconds"), "seconds": seconds, "rows": results}
+    with tempfile.TemporaryDirectory() as tmp:
+        source, target = Path(tmp) / "test.ts", Path(tmp) / "test.mp4"
+        try:
+            info = test_source(source, seconds)
+        except FF_ERRORS:
+            report["error"] = "Kan de 1080i-testbron niet maken of lezen. Controleer de ruimte in /tmp."
+            return report
+        for route in (("qsv", "vaapi") if qsv_available() else ("cpu",)):
+            for field, audio in ((None, "standard"), (None, "fast"), (540, "fast"), (360, "fast")):
+                method = "Veld via CPU" if field else ("YADIF" if route == "cpu" else "Bob")
+                row = {"route": LABELS[route], "method": method, "height": field or 360, "audio": AUDIO[audio]}
+                results.append(row)
+                job = Progress("test", seconds)
+                try:
+                    encode(TS + ["-i", str(source)], target, route, info=info, progress=job,
+                           audio=audio, benchmark=True, test_field=field)
+                    row.update(speed=round(seconds/job.wall, 2), cpu=round(job.cpu, 3),
+                               load=round(job.cpu*100/job.wall, 1), perHour=round(job.cpu*3600/seconds),
+                               size=target.stat().st_size)
+                except FF_ERRORS as exc:
+                    row["error"] = type(exc).__name__
+                finally:
+                    target.unlink(missing_ok=True)
+    return report
 
 
 def test_video():

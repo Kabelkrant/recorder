@@ -52,10 +52,14 @@ def get(key, default=None):
 
 
 def put(key, value):
+    put_many({key: value})
+
+
+def put_many(updates):
     global _settings
     with sc.locked(CONFIG):
         state = load("settings.json", {})
-        state[key] = value
+        state.update(updates)
         sc.save(CONFIG / "settings.json", state)
         _settings = state
 
@@ -78,8 +82,7 @@ def log(message, kind="Sync"):
 def local_options():
     state = settings()
     stored = dict(state.get("options", {}))
-    if "encoder" in state:
-        stored["encoder"] = state["encoder"]
+    stored.update({key: state[key] for key in pref.VIDEO if key in state})
     return {k: v for k, v in stored.items() if k in DEFAULTS}
 
 

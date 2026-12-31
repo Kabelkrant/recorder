@@ -48,11 +48,22 @@ if [[ "$mode" == bridge ]]; then
     echo "Test actieve FTP via de gepubliceerde Docker-poorten"
     python3 test_ftp.py "$gateway" "$container"
 else
-    echo "Test 1080i-bron, voortgang en 360p-uitvoer met de meegeleverde FFmpeg"
+    echo "Test 1080i50, CPU-meting, veldselectie, snelheidslimiet en AAC-kopie met FFmpeg"
     docker exec -i --user "$(id -u):$(id -g)" "$container" python - <<'PY'
 from pathlib import Path
+import subprocess
 import tempfile
 import media, transcode
+# Iedere lijn heeft een eigen helderheidspatroon. Bij de 540p-proef
+# mag de horizontale verkleining geen aangrenzende lijnen bijmengen.
+raw = b"".join(bytes([16 + (row*31) % 210])*1920 for row in range(1080)) + bytes([128])*(1920*540)
+expected = b"".join(raw[row*1920:row*1920+960] for row in range(0,1080,2))
+for fmt in ("nv12", "yuv420p"):
+    output = subprocess.check_output(media.FF + [
+        "-f", "rawvideo", "-s", "1920x1080", "-pix_fmt", fmt, "-i", "pipe:0",
+        "-vf", transcode.field_filter("cpu",540)+",format="+fmt, "-frames:v", "1",
+        "-c:v", "rawvideo", "-f", "rawvideo", "pipe:1"], input=raw)
+    assert output[:960*540] == expected
 with tempfile.TemporaryDirectory() as work:
     source = Path(work) / "test.ts"
     info = media.test_source(source)
@@ -62,6 +73,23 @@ with tempfile.TemporaryDirectory() as work:
     duration = transcode.encode(transcode.TS + ["-i", str(source)], Path(work) / "proxy.mp4",
                                 "cpu", info=info, progress=job)
     assert duration > 0 and job.snapshot()["percent"] is not None
+    assert job.wall > 0 and job.cpu > 0
+    assert transcode.audio_mode(info, "auto") == "fast"
+    for height in (360, 540):
+        transcode.encode(transcode.TS + ["-i", str(source)], Path(work) / "field.mp4",
+                         "cpu", info=info, progress=job, benchmark=True, test_field=height)
+    aac = Path(work) / "aac.ts"
+    subprocess.run(media.FF + ["-i", str(source), "-c:v", "copy", "-c:a", "aac", str(aac)], check=True)
+    info = media.probe(aac)
+    assert transcode.audio_mode(info, "auto") == "copy"
+    target = Path(work) / "copy.mp4"
+    transcode.encode(transcode.TS + ["-i", str(aac)], target, "cpu", info=info,
+                     progress=job, speed=1, audio="copy")
+    assert job.wall >= .85
+    def sound(path):
+        return subprocess.check_output(media.FF + ["-i", str(path), "-map", "0:a:0", "-c:a", "copy",
+                                                   "-f", "adts", "pipe:1"])
+    assert sound(aac) == sound(target)
 PY
     echo "Test toegang tot /data uitsluitend via een extra opslaggroep"
     docker run --rm --network none "${security[@]}" --group-add 23456 \

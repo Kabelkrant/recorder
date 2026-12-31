@@ -15,11 +15,14 @@ NAMES = {
     "bind": "WEB_BIND", "port": "WEB_PORT", "access": "WEB_ACCESS_CODE",
     "timezone": "TZ", "windows": "SYNC_WINDOWS", "minutes": "MANUAL_SYNC_MINUTES",
     "cleanup": "AUTO_DELETE", "days": "RETENTION_DAYS", "encoder": "QUICK_SYNC",
+    "speed": "PROXY_SPEED", "audio": "PROXY_AUDIO", "intel": "INTEL_PREFERENCE",
 }
+VIDEO = {"encoder", "speed", "audio", "intel"}
 DEFAULTS = {
     "host": "", "ftpPort": 21, "activeIp": "", "bind": "auto", "port": 8045,
     "timezone": "Europe/Amsterdam", "windows": [["01:00", "02:00"]],
     "minutes": 60, "cleanup": False, "days": 7, "encoder": "cpu",
+    "speed": 0, "audio": "auto", "intel": "qsv",
     "layout": "YYYY-MM-DD",
 }
 RANGES = {"ftpPort": (1, 65535), "port": (1024, 65535), "days": (1, 3650), "minutes": (2, 1440)}
@@ -53,7 +56,13 @@ def validate(key, value):
         return
     if key == "cleanup" and type(value) is bool:
         return
+    if key == "speed" and type(value) is int and value in (0, 1, 2, 4):
+        return
     if isinstance(value, str):
+        if key == "audio" and value in ("auto", "fast", "standard"):
+            return
+        if key == "intel" and value in ("qsv", "vaapi"):
+            return
         if key == "layout" and value in ("YYYY-MM-DD", "YYYY/MM/DD", "YYYY-MM", "flat", "legacy"):
             return
         if (key == "activeIp" and not value) or (key == "bind" and value == "auto"):
@@ -99,7 +108,7 @@ def environment(env):
             value = env[name]
         else:
             continue
-        if key in RANGES and re.fullmatch("[0-9]{1,5}", value):
+        if (key in RANGES or key == "speed") and re.fullmatch("[0-9]{1,5}", value):
             value = int(value)
         if key == "encoder":
             modes = {"true": "auto", "false": "cpu", "required": "required"}
