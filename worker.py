@@ -49,6 +49,8 @@ if __name__ == "__main__":
         sys.exit(run(float(sys.argv[1])))
     except humax.Deadline:
         sys.exit("Eindtijd bereikt. Onvoltooide bestanden zijn uitgesteld.")
+    except (humax.PinFileError, humax.UnexpectedDataPeer) as exc:
+        sys.exit(str(exc))
     except ftplib.Error as exc:
         sys.exit("FTP-fout " + str(exc)[:3])
     except Exception as exc:

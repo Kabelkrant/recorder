@@ -30,6 +30,14 @@ busy = threading.Lock()
 activity = None
 
 
+def protect_private(f):
+    # Een NAS kan bij het aanmaken ruimere rechten van de map overnemen.
+    # Controleer het geopende bestand vóór er een code in wordt geschreven.
+    os.fchmod(f.fileno(), 0o600)
+    if os.fstat(f.fileno()).st_mode & 0o777 != 0o600:
+        raise PermissionError("Privébestand vereist rechten 0600.")
+
+
 def init_login():
     if "access" in pref.OVERRIDES:
         app.config["LOGIN_CODE"] = pref.OVERRIDES["access"]
@@ -37,7 +45,7 @@ def init_login():
     path = lib.CONFIG / "toegangscode.txt"
     if not path.exists():
         with path.open("x", encoding="ascii") as f:
-            os.fchmod(f.fileno(), 0o600)
+            protect_private(f)
             f.write(secrets.token_urlsafe(24) + "\n")
     if path.is_symlink() or path.stat().st_mode & 0o077:
         raise PermissionError("Beperk de rechten van toegangscode.txt tot de eigenaar (0600).")
@@ -143,6 +151,10 @@ def save_private(name, content):
     with tempfile.NamedTemporaryFile(mode="w", dir=lib.CONFIG, delete=False) as f:
         temp = Path(f.name)
         try:
+            try:
+                protect_private(f)
+            except OSError:
+                abort(409, f"Opslaan afgebroken: {name} vereist rechten 0600. Controleer de map /config.")
             f.write(content)
             f.flush()
             os.fsync(f.fileno())

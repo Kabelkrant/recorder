@@ -240,6 +240,18 @@ poortkoppelingen en de retourrichting. Recorder accepteert alleen data van
 het IPv4-adres van de tuner. Als een netwerkproxy dat adres vervangt, kies
 dan hostnetwerk. Geen poort hoeft vanaf internet bereikbaar te zijn.
 
+### Rechten van het pincodebestand
+
+Bij een lokaal opgeslagen FTP-pincode controleert Recorder de rechten van
+`/config/ftp.json` vóór de verbinding met de tuner. In bèta 3 kan de melding
+`Fout bij aanmelden: PermissionError` ook wijzen op te ruime bestandsrechten.
+Controleer in de containerterminal met `stat -c '%A %a %u:%g %n' /config/ftp.json`
+of het een gewoon bestand van de Recorder-gebruiker is. Beperk zo nodig
+alleen dit bestand met `chmod 600 /config/ftp.json` en controleer opnieuw.
+Kies **Test uitvoeren**. Een herstart is niet nodig. Deel nooit de inhoud.
+Als anderen de pincode konden lezen, wijzig die dan op de tuner en in
+Recorder en controleer de rechten na het opslaan nogmaals.
+
 ## 4. Eerste gebruik
 
 1. Zet de Humax aan. Ga naar **Instellingen → Algemeen**.

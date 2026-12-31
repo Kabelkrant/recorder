@@ -1,5 +1,6 @@
 """Maak één keer per opname een afspeelbare MP4, met maximaal één encoder tegelijk."""
 from datetime import datetime
+import errno
 import json
 import os
 from pathlib import Path
@@ -121,6 +122,11 @@ def diagnose():
             stage = "actieve dataverbinding"
             files = humax.scan(ftp)
             report["FTP"] = {"lijst": True, "opnames": sum(p.suffix.lower() == ".ts" for p in files)}
+    except (humax.PinFileError, humax.UnexpectedDataPeer) as exc:
+        report["FTP"] = str(exc)
+    except OSError as exc:
+        reason = errno.errorcode.get(exc.errno, type(exc).__name__)
+        report["FTP"] = f"Fout bij {stage}: {reason}"
     except Exception as exc:
         report["FTP"] = f"Fout bij {stage}: {type(exc).__name__}"
     lib.put("diagnose", report)

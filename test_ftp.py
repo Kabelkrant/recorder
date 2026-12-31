@@ -36,8 +36,13 @@ def peer(listener, expected, destination):
                 ports.append(port)
             elif cmd in ("LIST", "RETR Test.ts"):
                 connection.sendall(b"150 Opening data connection\r\n")
-                with socket.create_connection((destination, ports[-1]), timeout=5,
-                                              source_address=(destination, 0)) as data:
+                # Op loopback kan de kernel ook een van de vier datapoorten
+                # als bronpoort kiezen. Houd die na sluiten niet bezet.
+                with socket.socket() as data:
+                    data.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    data.settimeout(5)
+                    data.bind((destination, 0))
+                    data.connect((destination, ports[-1]))
                     data.sendall(LINE if cmd == "LIST" else b"test")
                 connection.sendall(b"226 Complete\r\n")
                 continue
@@ -89,6 +94,7 @@ class ActiveFTPTests(unittest.TestCase):
 
     def test_occupied_port(self):
         with socket.socket() as occupied:
+            occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             occupied.bind(("127.0.0.1", 51000))
             occupied.listen(1)
             ports = run_test("127.0.0.1", "", 5)
@@ -105,7 +111,7 @@ class ActiveFTPTests(unittest.TestCase):
                     foreign.connect(port.call_args.args)
                     return "150 Opening connection"
                 command.side_effect = connect
-                with self.assertRaisesRegex(OSError, "Onverwachte afzender"):
+                with self.assertRaisesRegex(humax.UnexpectedDataPeer, "Onverwachte afzender"):
                     ftp.ntransfercmd("LIST")
 
     def test_listener(self):

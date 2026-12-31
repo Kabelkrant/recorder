@@ -15,6 +15,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import sys
 import time
 import tempfile
@@ -37,6 +38,10 @@ class Endpoint:
     port: int = 21
     pin: str | None = field(default=None, repr=False)
     active_ip: str = ""
+
+
+class UnexpectedDataPeer(OSError):
+    """De verbinding op de datapoort komt niet van de FTP-server."""
 
 
 class ActiveFTP(ftplib.FTP):
@@ -64,9 +69,36 @@ class ActiveFTP(ftplib.FTP):
             data, peer = listener.accept()
             if peer[0] != self.sock.getpeername()[0]:
                 data.close()
-                raise OSError("Onverwachte afzender op FTP-datapoort")
+                raise UnexpectedDataPeer(
+                    f"Onverwachte afzender op FTP-datapoort {port}. "
+                    "Controleer of Docker het bronadres van de Humax behoudt.")
             data.settimeout(self.timeout)
             return data, None
+
+
+class PinFileError(PermissionError):
+    """Alleen vaste meldingen over het lokale bestand, zonder inloggegevens."""
+
+
+def read_credentials(path):
+    def open_local(name, flags):
+        return os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+    try:
+        with open(path, encoding="utf-8", opener=open_local) as f:
+            mode = os.fstat(f.fileno()).st_mode
+            if not stat.S_ISREG(mode) or mode & 0o077:
+                raise PinFileError("Onveilige rechten op ftp.json. Beperk de toegang tot de eigenaar (0600).")
+            data = json.load(f)
+            if not isinstance(data, list) or len(data) != 2 or not all(isinstance(s, str) for s in data):
+                raise PinFileError("Ongeldig ftp.json. Sla de FTP-pincode opnieuw op bij Instellingen.")
+            return data
+    except PinFileError:
+        raise
+    except FileNotFoundError:
+        raise PinFileError("ftp.json ontbreekt. Sla de FTP-pincode op bij Instellingen.") from None
+    except (OSError, ValueError):
+        raise PinFileError("Kan het lokale pincodebestand ftp.json niet lezen. Controleer /config.") from None
 
 
 @contextlib.contextmanager
@@ -75,9 +107,7 @@ def connect(config):
     if not endpoint.host or IPv4Address(endpoint.host).is_unspecified:
         raise ValueError("Stel HUMAX_HOST in op het IPv4-adres van de tuner.")
     if endpoint.pin is None:
-        if endpoint.config.stat().st_mode & 0o077:
-            raise PermissionError("Beperk de rechten van ftp.json tot 0600")
-        user, password = json.loads(endpoint.config.read_text())
+        user, password = read_credentials(endpoint.config)
     else:
         user, password = "HumaxFTP", endpoint.pin
     ftp = ActiveFTP(timeout=20)

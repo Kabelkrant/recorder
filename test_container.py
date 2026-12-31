@@ -1,4 +1,5 @@
 from datetime import datetime
+import errno
 from pathlib import Path
 import shutil
 import re
@@ -463,6 +464,67 @@ class ContainerTests(unittest.TestCase):
                 self.assertTrue(client.return_value.login.call_args.args[1] == target["pin"])
         self.assertNotIn("pin",lib.get("options"))
         self.assertEqual((lib.CONFIG/"ftp.json").stat().st_mode & 0o777,0o600)
+
+    def test_private_files_enforce_mode_before_writing(self):
+        chmod = server.os.fchmod
+        checked = []
+
+        def nas_permissions(fd, mode):
+            self.assertEqual(server.os.fstat(fd).st_size, 0)
+            chmod(fd, 0o755)
+            chmod(fd, mode)
+            checked.append(mode)
+
+        with patch.object(server.os, "fchmod", side_effect=nas_permissions):
+            for name in ("ftp.json", "toegangscode.txt"):
+                server.save_private(name, secrets.token_hex(16))
+                self.assertEqual((lib.CONFIG / name).stat().st_mode & 0o777, 0o600)
+        self.assertEqual(checked, [0o600, 0o600])
+
+    def test_unsafe_storage_preserves_previous_pin(self):
+        path = lib.CONFIG / "ftp.json"
+        previous = secrets.token_hex(16)
+        server.save_private(path.name, previous)
+        files = set(lib.CONFIG.iterdir())
+        chmod = server.os.fchmod
+        with patch.object(server.os, "fchmod", side_effect=lambda fd, mode: chmod(fd, 0o755)):
+            result = self.post("options", {"pin":str(secrets.randbelow(10000)).zfill(4)})
+        self.assertEqual(result.status_code, 409)
+        self.assertIn("0600", result.text)
+        self.assertTrue(path.read_text() == previous)
+        self.assertEqual(set(lib.CONFIG.iterdir()), files)
+
+    def test_ftp_file_permissions_before_login(self):
+        pin = str(secrets.randbelow(10000)).zfill(4)
+        self.assertEqual(self.post("options", {"host":"192.168.1.30", "pin":pin}).status_code, 204)
+        path = lib.CONFIG / "ftp.json"
+        with patch.object(media, "test_video", return_value={}), patch.object(humax, "ActiveFTP") as client:
+            path.chmod(0o755)
+            media.diagnose()
+            client.assert_not_called()
+            self.assertEqual(lib.get("diagnose")["FTP"],
+                             "Onveilige rechten op ftp.json. Beperk de toegang tot de eigenaar (0600).")
+            path.chmod(0o600)
+            client.return_value.pwd.return_value = humax.ROOT
+            with patch.object(humax, "scan", return_value={}):
+                media.diagnose()
+            client.return_value.login.assert_called_once()
+            self.assertTrue(lib.get("diagnose")["FTP"]["lijst"])
+
+    def test_ftp_file_rejects_symlink(self):
+        (lib.CONFIG / "ftp.json").symlink_to(lib.CONFIG / "toegangscode.txt")
+        with self.assertRaises(humax.PinFileError):
+            humax.read_credentials(lib.CONFIG / "ftp.json")
+
+    def test_diagnose_data_connection(self):
+        errors = [(humax.UnexpectedDataPeer("Onverwachte afzender op FTP-datapoort 51000"),
+                   "Onverwachte afzender op FTP-datapoort 51000"),
+                  (OSError(errno.EADDRINUSE, "Details weglaten"), "Fout bij actieve dataverbinding: EADDRINUSE")]
+        for error, expected in errors:
+            with self.subTest(expected=expected), patch.object(media, "test_video", return_value={}), \
+                    patch.object(humax, "connect"), patch.object(humax, "scan", side_effect=error):
+                media.diagnose()
+                self.assertEqual(lib.get("diagnose")["FTP"], expected)
 
     def test_retention_configurable(self):
         self.assertEqual(self.post("options", {"days":0}).status_code,400)
