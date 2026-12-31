@@ -103,6 +103,12 @@ if __name__ == "__main__":
             for width in (1280, 1001, 801, 768, 421, 390, 375, 320):
                 page.set_viewport_size({"width":width,"height":810})
                 assert sync.bounding_box()["y"] < page.locator(".brand").bounding_box()["y"] + 20
+                tools = page.locator("#library .tools").bounding_box()
+                scan_button = page.locator("#library .tools #scan").bounding_box()
+                assert abs(scan_button["x"]+scan_button["width"]-tools["x"]-tools["width"]) < 1
+                neighbor = page.locator("#sort" if width>600 else ".search").bounding_box()
+                assert neighbor["x"]+neighbor["width"] < scan_button["x"]
+                assert abs(neighbor["y"]-scan_button["y"]) <= 2
                 first, second = rows.first.bounding_box(), rows.last.bounding_box()
                 thumb = rows.first.locator(".thumbnail").bounding_box()
                 title = rows.first.locator(".recording-title").bounding_box()
@@ -163,9 +169,24 @@ if __name__ == "__main__":
             assert rows.last.locator(".open-recording").evaluate("el=>el===document.activeElement")
             page.keyboard.press("Enter")
             page.wait_for_selector("dialog[open]")
+            expect(page.locator("#mp4")).to_be_hidden()
+            expect(page.locator("#ts")).to_be_visible()
+            expect(page.locator("#retry")).to_be_visible()
             page.click("#close")
             rows.first.locator(".recording-title").click()
             page.wait_for_selector("dialog[open]")
+            proxy_link = page.get_by_role("link", name="Download proxy", exact=True)
+            original_link = page.get_by_role("link", name="Download origineel", exact=True)
+            assert proxy_link.get_attribute("href").endswith("/proxy")
+            assert original_link.get_attribute("href").endswith("/original")
+            for width in (1280,768,375,320):
+                page.set_viewport_size({"width":width,"height":810})
+                left,right = proxy_link.bounding_box(),original_link.bounding_box()
+                group = page.locator("#player .downloads").bounding_box()
+                assert left["y"]==right["y"] and left["x"]+left["width"]<right["x"]
+                assert abs(right["x"]+right["width"]-group["x"]-group["width"])<1
+                assert page.locator("#player").evaluate("el=>el.scrollWidth<=el.clientWidth")
+            page.set_viewport_size({"width":1280,"height":810})
             page.click("#close")
             page.fill("#search", "onbekend")
             page.wait_for_selector("#empty")

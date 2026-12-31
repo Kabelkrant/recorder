@@ -266,8 +266,8 @@ Recorder en controleer de rechten na het opslaan nogmaals.
    verschijnt zodra de MP4 klaar is. Klik op de miniatuur of op de regel
    ernaast om een opname te openen. Met **↑** en **↓** ga je door de lijst,
    met **Enter** open je de geselecteerde opname. Het slotje rechts bedien
-   je apart. **Origineel voor VLC** levert
-   de ongewijzigde `.ts`. De browser speelt de 360p-versie. De eerste
+   je apart. **Download proxy** levert de 360p-versie als `.mp4`.
+   **Download origineel** levert de ongewijzigde `.ts` voor bijvoorbeeld VLC. De eerste
    audiostream wordt indien aanwezig gekopieerd of omgezet naar AAC. Extra geluidssporen
    en ondertiteling blijven alleen in het origineel. Bij een conversiefout
    kun je opnieuw proberen via de opname.

@@ -39,6 +39,8 @@ h2{font-size:18px;margin:0;letter-spacing:-.35px}
 .search{padding:0 12px;color:var(--dim)}
 .search input{padding:0;min-width:0;width:100%;color:white;border:0;outline:none}
 #library .tools{margin-bottom:18px}
+#library .search{min-width:0}
+#scan{flex:none}
 #recordings{list-style:none;padding:0;margin:0;border:1px solid var(--line);border-radius:13px;overflow:hidden;background:var(--panel)}
 #recordings:empty{display:none}
 .recording{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding-right:12px}
@@ -103,7 +105,6 @@ article p{margin:7px 0 18px}
 #oldFiles{overflow-wrap:anywhere;padding-left:18px;font-size:14px;max-height:280px;overflow:auto}
 #oldFiles small{display:block}
 #removeOld{color:#ffb6af;border-color:#a75050}
-#library>.line{flex-wrap:wrap}
 .check{margin-top:14px}
 .check input{accent-color:var(--mint);width:18px;min-height:18px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--mint)}
@@ -112,6 +113,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--mint)}
 #events b{color:var(--mint)}
 dialog{width:min(860px,94%);padding:24px}
 dialog::backdrop{background:#04070bc9}
+.line.downloads{justify-content:flex-end;flex-wrap:nowrap;align-items:stretch;text-align:center}
+#retry{margin-right:auto}
 video{display:block;width:100%;max-height:60vh;margin-top:16px;background:black}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--white);color:#101620;border-radius:10px;padding:12px 20px;box-shadow:0 6px 40px #0005;width:max-content;max-width:95%}
 @media(max-width:1000px){
@@ -142,6 +145,11 @@ video{display:block;width:100%;max-height:60vh;margin-top:16px;background:black}
  article,dialog{padding:16px}
 }
 @media(max-width:600px){
+ #library .search{order:-2;flex:1 1 50%}
+ #scan{order:-1;padding-inline:10px;gap:6px}
+ #library .tools select{flex:1 1 40%;padding-inline:6px}
+ .downloads{gap:8px}
+ .downloads>*{padding-inline:8px}
  .status{row-gap:4px}
  #jobs{order:1;width:100%}
  .meter{grid-template-columns:auto minmax(0,1fr) 4ch;font-size:12px;padding:0 10px 10px}

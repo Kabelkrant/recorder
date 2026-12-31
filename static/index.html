@@ -26,12 +26,7 @@
     <span id="jobs" hidden></span><span id="disk"></span>
   </div>
   <section id="library">
-    <div class="line"><h1>Opnames <small id="count"></small></h1>
-      <button id="scan" title="Lees de lokale opnamemappen opnieuw zonder contact met de Humax">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6"/></svg>
-        Vernieuw
-      </button>
-    </div>
+    <h1>Opnames <small id="count"></small></h1>
     <div class="tools">
       <label class="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="search" placeholder="Zoek een opname…" aria-label="Zoek een opname"></label>
       <select id="filter" aria-label="Filter">
@@ -44,6 +39,10 @@
         <option value="new">Nieuwste eerst</option><option value="old">Oudste eerst</option>
         <option value="title">Titel A–Z</option><option value="size">Grootste eerst</option>
       </select>
+      <button id="scan" title="Lees de lokale opnamemappen opnieuw zonder contact met de Humax">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6"/></svg>
+        Vernieuw
+      </button>
     </div>
     <ul id="recordings" aria-label="Opnames"></ul>
     <div class="empty" id="empty" hidden>
@@ -215,7 +214,11 @@
   <div class="line"><h2 id="name"></h2><button id="close" aria-label="Sluiten">×</button></div>
   <video controls playsinline preload="metadata"></video>
   <p id="detail"></p>
-  <div class="line"><a id="mp4" download>Download 360p</a><a id="ts" download>Origineel voor VLC</a><button id="retry">Proxy opnieuw maken</button></div>
+  <div class="line downloads">
+    <button id="retry">Proxy opnieuw maken</button>
+    <a id="mp4" download>Download proxy</a>
+    <a id="ts" download>Download origineel</a>
+  </div>
 </dialog>
 <div role="status" id="toast" hidden></div>
 </body>
