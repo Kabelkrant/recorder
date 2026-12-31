@@ -964,6 +964,43 @@ runpy.run_module('worker', run_name='__main__')
         self.assertEqual(len(queue[str(video)]["files"]), 2)
         self.assertFalse(lib.events())
 
+    def test_empty_inventory_is_display_only(self):
+        watch = server.watch
+        self.assertTrue(lib.options()["cleanup"])
+        self.assertFalse(watch.measure(self.other, 0, 2))
+        self.assertTrue(watch.pending)
+        with patch.object(lib, "observe", side_effect=AssertionError), \
+             patch.object(lib, "index", side_effect=AssertionError), \
+             patch.object(sc, "read", side_effect=AssertionError), \
+             patch.object(sc, "write", side_effect=AssertionError):
+            for now, expected in [(10, "checking"), (99, "checking"), (100, "repeated"), (9*86400, "repeated")]:
+                self.assertFalse(watch.measure({}, now, 2))
+                self.assertFalse(watch.pending)
+                state = self.get().json
+                self.assertEqual(state["tuner"]["empty"], expected)
+                self.assertIsNone(state["items"][0]["missing"])
+        self.assertFalse(watch.measure(self.other, 10*86400, 2))
+        self.assertIsNone(self.get().json["tuner"]["empty"])
+        self.assertTrue(watch.pending)
+        self.assertEqual(sc.read(self.movie)["checks"], 0)
+        self.assertFalse(lib.events())
+
+    def test_empty_inventory_requires_consecutive_successes(self):
+        self.observe(1)
+        before = sc.read(self.movie)
+        lib.put("options", {"cleanup":True, "stableChecks":3})
+        with patch.object(humax, "connect"), patch.object(lib, "poll_endpoint"), \
+             patch.object(humax, "scan", side_effect=[{}, {}, TimeoutError, {}, {}, {}, ValueError]):
+            for i, expected in enumerate(["checking","checking",None,"checking","checking","repeated",None]):
+                with patch.object(server.time, "monotonic", return_value=180*i):
+                    server.check_tuner()
+                tuner = self.get().json["tuner"]
+                self.assertEqual(tuner["empty"], expected)
+                self.assertEqual(tuner["online"], expected is not None)
+                self.assertEqual(sc.read(self.movie), before)
+        self.assertTrue(self.movie.exists())
+        self.assertFalse(lib.events())
+
     def test_failed_inventory_breaks_stability_and_protects_retention(self):
         self.observe(1)
         watch = server.watch
@@ -1028,6 +1065,14 @@ runpy.run_module('worker', run_name='__main__')
             lib.put("options", {"host":address, "ftpPort":listener.getsockname()[1]})
             server.save_private("ftp.json", json.dumps(["HumaxFTP",str(secrets.randbelow(10000)).zfill(4)]))
             lib.refresh_pin()
+            with patch("test_ftp.LINE", b""):
+                for now, expected in [(0, "checking"), (180, "repeated")]:
+                    empty = pool.submit(peer, listener)
+                    with patch.object(server.time, "monotonic", return_value=now):
+                        server.check_tuner()
+                    self.assertEqual(len(empty.result(timeout=10)), 1)
+                    self.assertEqual(self.get().json["tuner"]["empty"], expected)
+                    self.assertIsNone(sc.read(self.movie)["missing"])
             def serve():
                 return [peer(listener) for _ in range(4)]
             connections = pool.submit(serve)
@@ -1035,6 +1080,7 @@ runpy.run_module('worker', run_name='__main__')
             for i in range(3):
                 with patch.object(server.time, "monotonic", return_value=start+180*i):
                     server.check_tuner()
+                self.assertIsNone(self.get().json["tuner"]["empty"])
                 if i == 0:
                     number, = server.watch.pending
                     self.assertFalse(lib.events())

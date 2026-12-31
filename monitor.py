@@ -48,10 +48,12 @@ class Monitor:
         self.previous = {}
         self.equal_since = None
         self.equal_count = 0
+        self.empty = None
         self.pending = {}
 
     def status(self, automatic, paused):
         return {"online": self.online, "last": self.last, "message": self.message, "paused": paused,
+                "empty": None if paused else self.empty,
                 "next": max(0, round(self.due - time.monotonic())) if automatic and not paused else None,
                 "pending": [] if paused else list(self.pending.values())}
 
@@ -83,12 +85,25 @@ class Monitor:
         self.reset_samples()
         return {}
 
+    def inventory_stable(self, files, now, checks):
+        if self.equal_since is None or self.previous != files:
+            self.equal_since, self.equal_count = now, 0
+        self.equal_count += 1
+        return self.equal_count >= checks and now - self.equal_since >= MIN_STABLE
+
     def measure(self, files, now, checks):
+        if not files:
+            # Een geslaagde maar lege LIST is alleen een aanwijzing voor de
+            # interface. Onderbreek de downloadreeks en raak het bewaarbeleid niet.
+            if self.previous:
+                self.reset_samples()
+            self.empty = "repeated" if self.inventory_stable(files, now, checks) else "checking"
+            return {}
+        self.empty = None
         if not any(p.suffix.lower() == ".ts" and not p.name.startswith(".") and stamp[0] > 0
                    for p, stamp in files.items()):
-            if files:
-                # Zelfs een los bijbestand kan een eerdere afwezigheid ontkrachten.
-                lib.observe({}, files)
+            # Zelfs een los bijbestand kan een eerdere afwezigheid ontkrachten.
+            lib.observe({}, files)
             self.reset_samples()
             return {}
         groups = {}
@@ -123,11 +138,8 @@ class Monitor:
             pending[sample.description["id"]] = {**sample.description, "size": stamp[0], "remote": state}
         self.samples, self.pending = samples, pending
         # Bewaarbeleid vereist twee gelijke volledige lijsten, ook na uitval.
-        if self.previous != files:
-            self.equal_since, self.equal_count = now, 0
-        self.equal_count += 1
-        complete = (not queue and self.equal_count >= checks and now - self.equal_since >= MIN_STABLE)
-        lib.observe(self.previous, files, complete=complete)
+        stable = self.inventory_stable(files, now, checks)
+        lib.observe(self.previous, files, complete=stable and not queue)
         self.previous = files
         return queue
 

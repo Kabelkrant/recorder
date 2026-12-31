@@ -205,6 +205,10 @@ function recordingRow(item) {
     const warning = node("span","Ontbreekt op Humax sinds ","warning");
     warning.append(node("time",recordingDate.format(new Date(item.missing*1000))));
     meta.append(warning);
+  } else if (item.emptyList) {
+    const warning = node("span","Niet gevonden op Humax","warning");
+    warning.title = "De Humax geeft een lege lijst terug. De bewaartermijn start hierdoor niet.";
+    meta.append(warning);
   }
   if (!item.managed) {
     const local = node("span","Lokaal");
@@ -255,13 +259,14 @@ function rowAction(row, active) {
 
 function render() {
   if (!state) return;
-  const filters = {all:()=>true, locked:i=>i.locked, missing:i=>i.missing, ready:i=>i.proxy==="klaar",
+  const filters = {all:()=>true, locked:i=>i.locked, missing:i=>i.missing || i.emptyList, ready:i=>i.proxy==="klaar",
     active:i=>i.proxy==="bezig" || i.remote || i.id===state.download?.id,
     error:i=>i.proxy==="fout", pending:i=>["bezig","wachtrij"].includes(i.proxy)};
   const sorts = {new:(a,b)=>listStart(b).localeCompare(listStart(a)),old:(a,b)=>listStart(a).localeCompare(listStart(b)),
     title:(a,b)=>a.title.localeCompare(b.title,"nl"),size:(a,b)=>b.size-a.size};
   const job=state.download;
-  const byId=new Map(state.items.map(i=>[i.id,i]));
+  const emptyList = state.tuner.empty === "repeated";
+  const byId=new Map(state.items.map(i=>[i.id,emptyList && i.managed && !i.missing ? {...i,emptyList:true} : i]));
   for (const remote of state.tuner.pending) {
     if (remote.id===job?.id) continue;
     const local=byId.get(remote.id);
@@ -328,6 +333,8 @@ function tunerStatus() {
   else if (t.paused) parts.push("Synchronisatie gepauzeerd");
   else {
     parts.push(t.message || (t.online ? "Humax online" : t.online===false ? "Humax offline" : "Nog niet gecontroleerd"));
+    if (t.empty==="checking") parts.push("Opnamelijst leeg, wacht op bevestiging");
+    if (t.empty==="repeated") parts.push("Opnamelijst leeg, geen automatische verwijdering");
     if (t.last) parts.push("Laatste controle "+recordingTime.format(new Date(t.last*1000)));
     if (t.next===null) parts.push("Handmatig");
     else {
@@ -438,7 +445,7 @@ async function refresh() {
     $("disk").title="Gemeten bij de laatste download, bibliotheekscan of videoconversie";
     $("report").textContent=state.activity==="Diagnose" ? "Diagnose loopt…" : state.report ? JSON.stringify(state.report,null,2) : "";
     $("copy").hidden=state.activity==="Diagnose" || !state.report;
-    const fingerprint=JSON.stringify([state.items,state.configured,state.download?.id,state.tuner.pending]);
+    const fingerprint=JSON.stringify([state.items,state.configured,state.download?.id,state.tuner.pending,state.tuner.empty]);
     if (previous!==fingerprint) { render(); previous=fingerprint; }
     else updateMeters();
     if (tab==="logs") { events=await (await fetch("/api/events")).json(); logs(); }

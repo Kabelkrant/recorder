@@ -422,6 +422,23 @@ herstart of hervatting begint met een nieuwe meting. De actuele status
 en eventuele FTP-fout staan boven de opnames. Het logboek vermeldt
 voltooide downloads, geen controlepogingen of herhaalde verbindingsfouten.
 
+**Na een fabrieksreset of formattering:** controleer het IP-adres, de
+FTP-instelling en de pincode van de Humax. Bij **Instellingen → Diagnose →
+Test uitvoeren** betekent `FTP: {"lijst": true, "opnames": 0}` dat de
+verbinding werkt en er geen opnames zijn gevonden. De diagnose zelf telt
+niet mee als synchronisatie.
+
+Bij een lege FTP-lijst toont Recorder bovenaan **Opnamelijst leeg, wacht op
+bevestiging**. Na het ingestelde aantal opeenvolgende lege metingen over
+minimaal 90 seconden verschijnt **Niet gevonden op Humax** bij eerder
+gesynchroniseerde opnames. Ze vallen dan ook onder **Van Humax verdwenen**.
+Deze tijdelijke melding staat alleen in het geheugen. Een FTP-fout, herstart
+of niet-lege lijst beëindigt de reeks. Eerder bevestigde datums blijven bij
+een lege lijst behouden. Een lege lijst start geen bewaartermijn en leidt
+nooit tot verwijdering. Zodra de Humax weer opnames bevat, geldt het
+[gewone bewaarbeleid](#automatisch-opruimen). Vergrendel opnames die je
+wilt bewaren voordat de Humax weer opneemt.
+
 Recorder bewaart voltooide downloads en laat de videowachtrij doorlopen.
 Het bestand dat nog werd overgedragen begint bij een volgende synchronisatie
 opnieuw, als het nog op de Humax staat. Een lokale schrijf- of opruimactie

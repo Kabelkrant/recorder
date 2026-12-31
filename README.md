@@ -199,6 +199,10 @@ verwerking** om alleen actieve opnames te zien. Terwijl de volgende opname
 binnenkomt, kan Recorder voor de vorige al een miniatuur en een proxy maken.
 Er loopt maximaal één download en één videoconversie tegelijk.
 
+Geeft de Humax herhaaldelijk een lege FTP-lijst terug, bijvoorbeeld na
+formatteren, dan verschijnt **Niet gevonden op Humax** bij gesynchroniseerde
+opnames. Een lege lijst start geen bewaartermijn en verwijdert geen bestanden.
+
 Recorder leest de volledige bibliotheek bij het starten en na een downloadronde.
 Heb je zelf bestanden aangepast? Klik boven de opnames op **Vernieuw** om
 alleen de lokale mappen opnieuw te lezen. Bij deze scans ruimt Recorder ook
