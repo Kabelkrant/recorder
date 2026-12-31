@@ -3,31 +3,22 @@ set -euo pipefail
 
 root=$(mktemp -d)
 mkdir "$root/config" "$root/data"
-mode=${1:-bridge}
-security=()
-if [[ "$mode" == bridge ]]; then
-    gateway=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
-    network=(-p 127.0.0.1:18045:8045 -p "$gateway:51000-51003:51000-51003"
-             -e "HUMAX_HOST=$gateway" -e "FTP_ACTIVE_IP=$gateway")
-    url=http://127.0.0.1:18045
-else
-    network=(--network host -e HUMAX_HOST=192.168.1.50 -e WEB_BIND=127.0.0.1)
-    # Test bij het hostnetwerk ook de optionele beperkingen uit INSTALLATIE.md.
-    security=(--read-only --tmpfs /tmp:size=64m,mode=1777 --cap-drop ALL
-              --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges:true)
-    url=http://127.0.0.1:8045
-fi
-container=$(docker run -d "${network[@]}" --init "${security[@]}" \
+# Houd zowel HTTP als de gesimuleerde FTP-overdracht op loopback.
+url=http://127.0.0.1:18045
+security=(--read-only --tmpfs /tmp:size=64m,mode=1777 --cap-drop ALL
+          --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges:true)
+container=$(docker run -d --network host --init "${security[@]}" \
+    -e WEB_BIND=127.0.0.1 -e WEB_PORT=18045 -e SYNC_INTERVAL_MINUTES=3 \
     -v "$root/config:/config" -v "$root/data:/data" \
     recorder:test)
 trap 'docker logs "$container"; docker rm -f "$container" >/dev/null' EXIT
-# Docker kan de poort al doorsturen voordat Waitress luistert. De eerste
-# verbinding kan dan worden geweigerd (curl 7) of verbroken (curl 56).
-echo "Wacht op de inlogpagina ($mode)"
+# Wacht tot Waitress de HTTP-poort op de host heeft geopend.
+echo "Wacht op de inlogpagina (hostnetwerk)"
 curl -fsS --retry 20 --retry-all-errors --retry-delay 1 --retry-max-time 30 \
     --max-time 3 --output "$root/login.html" "$url/"
 grep -q 'Inloggen' "$root/login.html"
-echo "Controleer authenticatie en bestandsrechten ($mode)"
+curl -fsS "$url/static/recorder.svg" | grep -q '<svg'
+echo "Controleer authenticatie en bestandsrechten"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api")" == 401 ]]
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api/progress")" == 401 ]]
 [[ "$(stat -c '%a' "$root/config/toegangscode.txt")" == 600 ]]
@@ -39,17 +30,18 @@ url = sys.argv[2]
 body = json.dumps({"code": pathlib.Path(sys.argv[1]).read_text()}).encode()
 headers = {"Origin": url, "Content-Type": "application/json", "X-Humax": "1"}
 assert client.open(http.Request(url + "/api/login", body, headers)).status == 204
-assert json.load(client.open(url + "/api"))["options"]["encoder"] == "cpu"
+state = json.load(client.open(url + "/api"))
+assert state["options"]["encoder"] == "cpu"
+assert state["options"]["interval"] == 3 and state["locked"]["interval"] == "SYNC_INTERVAL_MINUTES"
+assert state["options"]["bind"] == "127.0.0.1" and state["options"]["port"] == 18045
 assert json.load(client.open(url + "/api/progress")) == {"download": None, "conversion": None}
 PY
 [[ "$(stat -c '%u' "$root/config/settings.json")" == "$(id -u)" ]]
 [[ ! -e "$root/config/humax.sqlite" ]]
-if [[ "$mode" == bridge ]]; then
-    echo "Test actieve FTP via de gepubliceerde Docker-poorten"
-    python3 test_ftp.py "$gateway" "$container"
-else
-    echo "Test 1080i50, CPU-meting, veldselectie, snelheidslimiet en AAC-kopie met FFmpeg"
-    docker exec -i --user "$(id -u):$(id -g)" "$container" python - <<'PY'
+echo "Test actieve FTP via het hostnetwerk"
+python3 test_ftp.py "$container"
+echo "Test 1080i50, CPU-meting, veldselectie, snelheidslimiet en AAC-kopie met FFmpeg"
+docker exec -i --user "$(id -u):$(id -g)" "$container" python - <<'PY'
 from pathlib import Path
 import subprocess
 import tempfile
@@ -91,11 +83,11 @@ with tempfile.TemporaryDirectory() as work:
                                                    "-f", "adts", "pipe:1"])
     assert sound(aac) == sound(target)
 PY
-    echo "Test toegang tot /data uitsluitend via een extra opslaggroep"
-    docker run --rm --network none "${security[@]}" --group-add 23456 \
-        --tmpfs /config:uid=12345,gid=12345,mode=0700,size=1m \
-        --tmpfs /data:uid=0,gid=23456,mode=0770,size=1m \
-        recorder:test python -c '
+echo "Test toegang tot /data uitsluitend via een extra opslaggroep"
+docker run --rm --network none "${security[@]}" --group-add 23456 \
+    --tmpfs /config:uid=12345,gid=12345,mode=0700,size=1m \
+    --tmpfs /data:uid=0,gid=23456,mode=0770,size=1m \
+    recorder:test python -c '
 import os
 from pathlib import Path
 import start
@@ -105,4 +97,3 @@ assert 23456 in os.getgroups() and 0 not in os.getgroups()
 start.check_access(Path("/data"))
 Path("/data/test").touch()
 '
-fi

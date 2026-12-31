@@ -388,8 +388,12 @@ class ContainerTests(unittest.TestCase):
         base, devices = re.findall(r"```yaml\n(.*?)```", readme, re.S)
         self.assertEqual(base, (project / "docker-compose.yml").read_text())
         self.assertEqual(base + "\n" + devices, (project / "docker-compose.qsv.yml").read_text())
-        for name in ("docker-compose.yml", "docker-compose.qsv.yml", "docker-compose.host.yml"):
-            self.assertIn("image: ghcr.io/kabelkrant/recorder:latest\n", (project / name).read_text())
+        self.assertIn("image: ghcr.io/kabelkrant/recorder:latest\n", base)
+        self.assertIn("    network_mode: host\n", base)
+        self.assertIn('      SYNC_INTERVAL_MINUTES: "3"', base)
+        self.assertIn('      WEB_BIND: "192.168.1.20"', base)
+        self.assertNotIn("ports:", base)
+        self.assertNotIn("FTP_ACTIVE_IP", base)
 
     def test_settings_coverage(self):
         project = Path(__file__).parent
@@ -912,7 +916,7 @@ runpy.run_module('worker', run_name='__main__')
             server.save_private("ftp.json", json.dumps(["HumaxFTP",str(secrets.randbelow(10000)).zfill(4)]))
             lib.refresh_pin()
             def serve():
-                return [peer(listener, address, address) for _ in range(4)]
+                return [peer(listener) for _ in range(4)]
             connections = pool.submit(serve)
             start = server.time.monotonic()
             for i in range(3):
@@ -929,7 +933,7 @@ runpy.run_module('worker', run_name='__main__')
 
     def test_environment_locks(self):
         variables = {
-            "HUMAX_HOST":"192.168.1.22", "HUMAX_PORT":"2121", "FTP_ACTIVE_IP":"192.168.1.20",
+            "HUMAX_HOST":"192.168.1.22", "HUMAX_PORT":"2121",
             "HUMAX_PIN":str(secrets.randbelow(10000)).zfill(4),
             "WEB_BIND":"127.0.0.1", "WEB_PORT":"8050", "WEB_ACCESS_CODE":secrets.token_urlsafe(),
             "TZ":"Europe/Brussels", "QUICK_SYNC":"true", "AUTO_DELETE":"false",
@@ -984,7 +988,6 @@ runpy.run_module('worker', run_name='__main__')
 
     def test_invalid_environment(self):
         for name, value in [("HUMAX_HOST","example.org"), ("HUMAX_PORT","0"), ("TZ","bad/zone"),
-                            ("FTP_ACTIVE_IP","127.0.0.1"), ("FTP_ACTIVE_IP","0.0.0.0"),
                             ("WEB_BIND","0.0.0.0"), ("WEB_PORT","80"), ("HUMAX_PIN",""),
                             ("SYNC_INTERVAL_MINUTES","0"), ("RETENTION_DAYS","-2"), ("STABLE_CHECKS","11"),
                              ("QUICK_SYNC","yes"), ("AUTO_DELETE","1"),
@@ -995,7 +998,6 @@ runpy.run_module('worker', run_name='__main__')
 
     def test_manual_check_and_ftp(self):
         target = {"host":"192.168.1.30", "ftpPort":2121, "connectTimeout":8,
-                  "activeIp":"192.168.1.20",
                   "pin":str(secrets.randbelow(10000)).zfill(4)}
         self.assertEqual(self.post("options",target).status_code,204)
         with patch.object(server,"launch") as launch:
@@ -1007,7 +1009,6 @@ runpy.run_module('worker', run_name='__main__')
                 client.assert_called_once_with(timeout=8)
                 client.return_value.sock.settimeout.assert_called_once_with(20)
                 client.return_value.connect.assert_called_once_with(target["host"],2121)
-                self.assertEqual(client.return_value.active_ip, target["activeIp"])
                 self.assertTrue(client.return_value.login.call_args.args[1] == target["pin"])
         self.assertNotIn("pin",lib.get("options"))
         self.assertEqual((lib.CONFIG/"ftp.json").stat().st_mode & 0o777,0o600)
@@ -1081,6 +1082,12 @@ runpy.run_module('worker', run_name='__main__')
         self.assertTrue(self.movie.exists())
         self.observe(15)
         self.assertFalse(self.movie.exists())
+
+    def test_retired_callback_address(self):
+        lib.put("options", {"activeIp":"192.168.1.20", "bind":"auto"})
+        self.assertNotIn("activeIp", self.get().json["options"])
+        self.assertEqual(pref.listener(lib.options()), ("127.0.0.1",8045))
+        self.assertEqual(self.post("options",{"activeIp":"192.168.1.20"}).status_code,400)
 
     def test_web_address_and_port(self):
         with patch.dict(server.app.config, LISTENER=("127.0.0.1",8045)):

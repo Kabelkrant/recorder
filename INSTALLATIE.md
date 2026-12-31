@@ -19,9 +19,9 @@ chmod 700 config
 ```
 
 Gebruik `docker-compose.yml` voor CPU of `docker-compose.qsv.yml` voor Intel
-Quick Sync. Beide gebruiken het standaard bridge-netwerk van Compose.
-`docker-compose.host.yml` is een zelfstandig alternatief. Sla het gekozen
-bestand op als `docker-compose.yml`. In `data` staan de originele opnames
+Quick Sync. Recorder ondersteunt uitsluitend het Linux-hostnetwerk.
+Sla het gekozen bestand op als `docker-compose.yml`.
+In `data` staan de originele opnames
 met alle bijbestanden. In `config` staan instellingen, toegangscodes,
 diagnoseresultaten en het logboek.
 
@@ -88,57 +88,47 @@ de rechtstreekse machtiging hierboven.
 
 ## 2. Instellen en starten
 
-### Docker bridge (standaard)
+### Hostnetwerk
 
 Pas in het [CPU-voorbeeld](docker-compose.yml) of het
 [Quick Sync-voorbeeld](docker-compose.qsv.yml) de twee IP-adressen aan.
 Dit zijn de relevante regels onder `services.recorder`:
 
 ```yaml
-    ports:
-      - "8045:8045"                # Webinterface (HTTP)
-      - "51000-51003:51000-51003"  # Actieve FTP: dataverbindingen vanaf de Humax
+    network_mode: host
 
     environment:
-      HUMAX_HOST: "192.168.1.50"     # IP van de Humax
-      FTP_ACTIVE_IP: "192.168.1.20"  # LAN-IP van de Docker-server
+      HUMAX_HOST: "192.168.1.50"  # IP van de Humax
+      WEB_BIND: "192.168.1.20"    # LAN-IP van de Docker-server of NAS
+      WEB_PORT: "8045"            # Webinterface (HTTP)
+      SYNC_INTERVAL_MINUTES: "3"  # Minuten tussen FTP-controles
       TZ: "Europe/Amsterdam"
 ```
 
-- **Webinterface:** verander alleen het getal links van `:` als je een andere
-  webpoort wilt. Met `"8080:8045"` open je `http://192.168.1.20:8080`.
-- **Actieve FTP:** gebruik voor `FTP_ACTIVE_IP` het LAN-adres van de server
-  of NAS dat de Humax kan bereiken. Laat de vier poorten aan beide kanten
-  gelijk. De Humax gebruikt ze voor bestandslijsten en opnames.
+De container deelt de netwerkinterfaces en poorten van de server. Gebruik
+geen `ports:` of `networks:` bij deze service.
 
-De korte notatie bindt aan alle hostinterfaces. Beperk op een server met
-meerdere netwerken de koppelingen tot het LAN-adres, bijvoorbeeld
-`"192.168.1.20:8045:8045"` en `"192.168.1.20:51000-51003:51000-51003"`.
+- **Webinterface:** kies bij `WEB_BIND` een bestaand LAN-adres van de
+  server en bij `WEB_PORT` een vrije poort. Met `WEB_PORT: "8080"` open
+  je het voorbeeld op `http://192.168.1.20:8080`. Met `WEB_BIND: "auto"`
+  of `"127.0.0.1"` is de website alleen op de server zelf bereikbaar.
+- **Actieve FTP:** Recorder geeft automatisch het lokale adres van de
+  verbinding met de Humax door. De tuner moet dat adres op TCP 51000–51003
+  kunnen bereiken. Het luisteradres voor HTTP staat hier los van.
+- **Controle-interval:** `SYNC_INTERVAL_MINUTES` accepteert 1–1440 minuten.
+  De voorbeelden zetten het interval vast op drie minuten. Verwijder die
+  regel en maak de container opnieuw aan om het interval te beheren via
+  **Instellingen → Algemeen → Synchronisatie**. Zie de
+  [volledige lijst met variabelen](README.md#instellingen).
 
-Zie de [volledige lijst met variabelen](README.md#instellingen) voor
-controle-interval, toegang, FTP-poort, bewaartermijn en video. Expliciete variabelen
-hebben voorrang. Laat een variabele weg als je het veld in de webinterface
-wilt wijzigen. Laat bij bridge `FTP_ACTIVE_IP` bij de eerste start ingesteld:
-`WEB_BIND=auto` gebruikt dit als signaal om in de container op alle
-IPv4-interfaces te luisteren. Zonder terugbeladres luistert `auto` alleen
-op localhost.
+### Overstappen naar hostmodus
 
-### Alternatief: hostnetwerk
-
-Gebruik [docker-compose.host.yml](docker-compose.host.yml) met
-`network_mode: host` zonder `ports:` en zonder `FTP_ACTIVE_IP`. Stel
-`WEB_BIND` in op het LAN-adres van de server of `127.0.0.1` voor uitsluitend
-lokale toegang. Kies met `WEB_PORT` een vrije webpoort (standaard `8045`).
-De tuner krijgt automatisch het lokale adres
-van de FTP-controleverbinding. Voor Quick Sync kun je hetzelfde blok
-`devices:` uit het QSV-voorbeeld toevoegen.
-
-**Overstappen:** behoud de volumepaden. Controleer bij de overstap naar
-bridge of er nog een lokaal luisteradres is opgeslagen. Kies dan
-`WEB_BIND: "auto"` en `WEB_PORT: "8045"` in Compose om dat te overschrijven.
-Controleer bij de overstap naar hostmodus dat ook het lokale terugbeladres
-leeg is. Gebruik zo nodig `FTP_ACTIVE_IP: ""`. Maak de container na een
-wijziging aan het netwerk opnieuw aan.
+Gebruik je nog een oud bridge-voorbeeld? Behoud de bestaande volumes en
+eventuele `devices:` en `group_add:`. Vervang de poortkoppelingen en
+netwerkinstellingen van de service door `network_mode: host`. Stel
+`WEB_BIND` en `WEB_PORT` in zoals hierboven. Verwijder `FTP_ACTIVE_IP`,
+ook als de waarde leeg is. Recorder negeert oude terugbeladressen.
+Maak de container opnieuw aan. Draai maar één instantie per bibliotheek.
 
 ### Project starten
 
@@ -239,10 +229,10 @@ bij een upgrade je netwerktoegang en laat oude proxybeveiliging intact.
 
 De server opent FTP naar de Humax op `HUMAX_PORT` (standaard 21). De Humax opent voor lijsten en
 downloads verbindingen terug naar de server op TCP 51000–51003. Wanneer
-aanmelden lukt en `LIST` mislukt, controleer het terugbeladres, de vier
-poortkoppelingen en de retourrichting. Recorder accepteert alleen data van
-het IPv4-adres van de tuner. Als een netwerkproxy dat adres vervangt, kies
-dan hostnetwerk. Geen poort hoeft vanaf internet bereikbaar te zijn.
+aanmelden lukt en `LIST` mislukt, controleer of de Humax die poorten
+op de server kan bereiken en of het bronadres onderweg behouden blijft.
+Recorder accepteert alleen data van het IPv4-adres van de tuner.
+Geen poort hoeft vanaf internet bereikbaar te zijn.
 
 ### Rechten van het pincodebestand
 
@@ -281,8 +271,9 @@ Recorder en controleer de rechten na het opslaan nogmaals.
    audiostream wordt indien aanwezig gekopieerd of omgezet naar AAC. Extra geluidssporen
    en ondertiteling blijven alleen in het origineel. Bij een conversiefout
    kun je opnieuw proberen via de opname.
-5. Kies onder **Instellingen → Algemeen → Synchronisatie** het interval
-   (standaard drie minuten). Als de tuner uit staat probeert Recorder het
+5. Controleer onder **Instellingen → Algemeen → Synchronisatie** het interval
+   (standaard drie minuten). Staat er **Docker** bij het veld, wijzig dan
+   `SYNC_INTERVAL_MINUTES` in Compose. Als de tuner uit staat probeert Recorder het
    na dat interval opnieuw. Lokale videoconversies gaan gewoon door.
 6. Stel onder **Instellingen → Videoconversie** de gewenste stand in.
    De aparte videotest heeft geen FTP-verbinding nodig. De stand geldt
@@ -503,7 +494,8 @@ Ga je terug naar bèta 4 of ouder? Kies vóór de terugkeer **Alleen CPU** of
 **Intel met CPU-terugval** en verwijder een eventuele `QUICK_SYNC: "required"`
 uit Compose. Eerdere versies kennen de stand **Hardware verplicht** niet.
 
-**Van bèta 7 of eerder:** de tijdvakken vervallen. Zonder eigen tijdschema
+**Van bèta 7 of eerder:** controleer eerst de [hostmodus](#overstappen-naar-hostmodus).
+De tijdvakken vervallen. Zonder eigen tijdschema
 start de automatische controle standaard elke drie minuten. Had je lokaal
 tijden opgeslagen of de lijst leeggemaakt, zet **Automatisch controleren**
 dan zelf aan. Een nog ingestelde `SYNC_WINDOWS` zet die optie uit en

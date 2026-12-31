@@ -99,7 +99,7 @@ def options(stored=None):
 def endpoint(opts=None):
     opts = opts or options()
     return humax.Endpoint(CONFIG / "ftp.json", opts["host"], opts["ftpPort"],
-                          pref.OVERRIDES.get("pin"), opts["activeIp"], opts["connectTimeout"])
+                          pref.OVERRIDES.get("pin"), connect_timeout=opts["connectTimeout"])
 
 
 def refresh_pin():

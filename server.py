@@ -199,7 +199,7 @@ def save_private(name, content):
 @app.post("/api/options")
 def settings():
     global watch
-    body = changes({"host", "ftpPort", "pin", "activeIp", "interval", "automatic", "connectTimeout",
+    body = changes({"host", "ftpPort", "pin", "interval", "automatic", "connectTimeout",
                     "stableChecks", "timezone", "days", "cleanup",
                     "bind", "port", "layout"})
     if not busy.acquire(False):
@@ -214,8 +214,7 @@ def settings():
         running = app.config.get("LISTENER")
         if address[1] in humax.DATA_PORTS:
             return "Poorten 51000–51003 zijn gereserveerd voor actieve FTP.", 400
-        if ({"bind", "port", "activeIp"} & body.keys() and address != running
-                and not (running and address[1] == running[1] and "0.0.0.0" in (address[0], running[0]))):
+        if {"bind", "port"} & body.keys() and address != running:
             try:
                 with socket.socket() as sock:
                     sock.bind(address)
@@ -225,7 +224,7 @@ def settings():
             save_private("ftp.json", json.dumps(["HumaxFTP", pin]))
         lib.refresh_pin()
         lib.put("options", stored | body)
-        if pin or body.keys() & {"host", "ftpPort", "activeIp", "interval", "automatic", "connectTimeout", "stableChecks"}:
+        if pin or body.keys() & {"host", "ftpPort", "interval", "automatic", "connectTimeout", "stableChecks"}:
             watch = monitor.Monitor()
         if "timezone" in body:
             pref.apply_timezone(opts["timezone"])

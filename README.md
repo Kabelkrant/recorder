@@ -11,7 +11,6 @@ maakt automatisch een lichte MP4-versie voor de browser.
 - [Mapstructuur en bijbestanden](#mapstructuur-en-bijbestanden)
 - [Extra beveiliging](INSTALLATIE.md#extra-beveiliging) · [Logrotatie](INSTALLATIE.md#logrotatie)
 - [Docker Compose voor CPU](docker-compose.yml) · [Docker Compose voor Intel Quick Sync](docker-compose.qsv.yml)
-- [Alternatief met hostnetwerk](docker-compose.host.yml)
 - [Versies en vastgezette Compose-bestanden](https://github.com/Kabelkrant/recorder/releases)
 - [Container op GHCR](https://github.com/Kabelkrant/recorder/pkgs/container/recorder)
 
@@ -34,7 +33,8 @@ maakt automatisch een lichte MP4-versie voor de browser.
 > Tot die tijd kun je [zelf bouwen vanaf main](INSTALLATIE.md#zelf-bouwen-vanaf-main)
 > of het Compose-bestand van een [gepubliceerde bèta](https://github.com/Kabelkrant/recorder/releases) gebruiken zodra die beschikbaar is.
 
-Recorder biedt HTTP op het lokale netwerk. Een reverse proxy is optioneel.
+Recorder ondersteunt uitsluitend het Linux-hostnetwerk (`network_mode: host`).
+De webinterface gebruikt HTTP op het lokale netwerk. Een reverse proxy is optioneel.
 Gebruik een vertrouwd netwerk: HTTP en de FTP-verbinding zijn onversleuteld.
 Stel de dienst niet rechtstreeks bloot aan internet.
 
@@ -42,8 +42,9 @@ Stel de dienst niet rechtstreeks bloot aan internet.
    `config`. Houd `config` privé.
 2. Sla het voorbeeld hieronder op als `docker-compose.yml` in de projectmap.
    Voor [Intel Quick Sync](#intel-quick-sync) voeg je één blok toe.
-3. Pas de IP-adressen aan: `HUMAX_HOST` voor de Humax en `FTP_ACTIVE_IP`
-   voor de Docker-server of NAS. De webpoort kies je onder `ports:`.
+3. Pas de IP-adressen aan: `HUMAX_HOST` voor de Humax en `WEB_BIND`
+   voor de Docker-server of NAS. Kies een vrije `WEB_PORT` en stel met
+   `SYNC_INTERVAL_MINUTES` het controle-interval in minuten in.
 
 [Download het CPU-voorbeeld](https://raw.githubusercontent.com/Kabelkrant/recorder/main/docker-compose.yml)
 
@@ -53,14 +54,13 @@ services:
     image: ghcr.io/kabelkrant/recorder:latest
     restart: unless-stopped
     init: true
-
-    ports:
-      - "8045:8045"                # Webinterface (HTTP)
-      - "51000-51003:51000-51003"  # Actieve FTP: dataverbindingen vanaf de Humax
+    network_mode: host
 
     environment:
-      HUMAX_HOST: "192.168.1.50"     # IP van de Humax
-      FTP_ACTIVE_IP: "192.168.1.20"  # LAN-IP van de Docker-server
+      HUMAX_HOST: "192.168.1.50"  # IP van de Humax
+      WEB_BIND: "192.168.1.20"    # LAN-IP van de Docker-server of NAS
+      WEB_PORT: "8045"            # Webinterface (HTTP)
+      SYNC_INTERVAL_MINUTES: "3"  # Minuten tussen FTP-controles
       TZ: "Europe/Amsterdam"
 
     volumes:
@@ -68,10 +68,9 @@ services:
       - ./config:/config
 ```
 
-De korte `ports:`-notatie publiceert op alle hostinterfaces. Gebruik dit
-alleen op een interne server. Om de poorten aan één LAN-adres te koppelen,
-gebruik bijvoorbeeld `"192.168.1.20:8045:8045"` en
-`"192.168.1.20:51000-51003:51000-51003"`.
+De container deelt het netwerk van de server. Laat `ports:` weg. Gebruik
+voor `WEB_BIND` een adres dat aan de server is toegewezen. Zie ook
+[overstappen naar hostmodus](INSTALLATIE.md#overstappen-naar-hostmodus).
 
 Voor een gepubliceerd image start je Recorder vanuit de projectmap:
 
@@ -92,15 +91,13 @@ de container krijgt DSM-groepslidmaatschappen niet automatisch mee.
 
 ### Poortkeuze en actieve FTP
 
-- **Webinterface:** kies de externe poort links van `:`. Met `"8080:8045"`
-  open je Recorder op `http://192.168.1.20:8080`. De interne poort blijft 8045.
-- **Actieve FTP:** de Humax stuurt bestandslijsten en opnames terug naar
-  `FTP_ACTIVE_IP`. Laat TCP 51000–51003 aan beide kanten gelijk. Recorder
-  opent zelf de verbinding naar de Humax op poort 21, dus die poort hoef
-  je niet te publiceren.
-- **Hostnetwerk:** gebruik [docker-compose.host.yml](docker-compose.host.yml)
-  als alternatief. Laat `FTP_ACTIVE_IP` leeg, stel `WEB_BIND` en `WEB_PORT`
-  in en laat `ports:` weg. Recorder kiest zelf het adres voor de FTP-terugverbinding.
+- **Webinterface:** met `WEB_PORT: "8080"` open je het voorbeeld op
+  `http://192.168.1.20:8080`. Kies `WEB_BIND: "127.0.0.1"` voor toegang
+  vanaf de server zelf.
+- **Actieve FTP:** Recorder verbindt met de Humax op TCP 21 en kiest
+  automatisch het lokale adres van die verbinding voor de terugweg.
+  De Humax moet dat adres kunnen bereiken op TCP 51000–51003 voor
+  bestandslijsten en opnames. `WEB_BIND` geldt alleen voor HTTP.
 
 ## Intel Quick Sync
 
@@ -224,7 +221,6 @@ of de standaard. Een gewone herstart leest geen gewijzigd Compose-bestand.
 |---|---|---|
 | `HUMAX_HOST` | Niet ingesteld | Privé-IPv4-adres van de tuner. Synchronisatie wacht tot adres en pincode zijn ingevuld. |
 | `HUMAX_PORT` | `21` | FTP-controlepoort, 1–65535. |
-| `FTP_ACTIVE_IP` | Leeg | Bridge: LAN-IPv4-adres van de Docker-server dat de Humax kan bereiken. Hostnetwerk: leeg voor automatische adreskeuze. |
 | `HUMAX_PIN` / `HUMAX_PIN_FILE` | Niet ingesteld | Vier cijfers of het pad naar een bestand met de pincode. |
 | `TZ` | `Europe/Amsterdam` | IANA-tijdzone voor opnames en logboek, bijvoorbeeld `Europe/Brussels`. |
 | `AUTO_SYNC` | `true` | `true`: automatisch controleren. `false`: alleen handmatige metingen. |
@@ -238,17 +234,20 @@ of de standaard. Een gewone herstart leest geen gewijzigd Compose-bestand.
 | `INTEL_PREFERENCE` | `qsv` | Eerst `qsv` (Quick Sync) of eerst `vaapi` proberen. Geldt voor volledige Intel-routes. |
 | `PROXY_SPEED` | `0` | Leestempo bij proxyconversie: `0` onbeperkt, `1`, `2` of `4` maal realtime. |
 | `PROXY_AUDIO` | `auto` | `auto` kopieert passend AAC-geluid, anders AAC snel. `fast` en `standard` zetten het geluid altijd om met de snelle of standaard AAC-encoder. |
-| `WEB_BIND` | `auto` | Met `FTP_ACTIVE_IP` luistert Recorder op alle IPv4-interfaces in de container; zonder terugbeladres op localhost. In hostmodus kies je expliciet een eigen LAN-adres. |
-| `WEB_PORT` | `8045` | Interne HTTP-poort, 1024–65535 behalve 51000–51003. Bij bridge wijzig je de externe poort via `ports:`. |
+| `WEB_BIND` | `auto` | Privé-IPv4-adres van de server voor HTTP. `auto` luistert alleen op `127.0.0.1`. |
+| `WEB_PORT` | `8045` | Vrije HTTP-poort op de server, 1024–65535 behalve 51000–51003. |
 | `WEB_ACCESS_CODE` / `WEB_ACCESS_CODE_FILE` | Automatisch gegenereerd | Toegangscode van 24–128 afdrukbare ASCII-tekens zonder spaties, of een bestandspad in de container. |
 
-Het standaardvoorbeeld zet drie velden vast: `HUMAX_HOST`, `FTP_ACTIVE_IP` en `TZ`.
-Wil je bijvoorbeeld het controle-interval, de bewaartermijn en de encoder ook
+Beide voorbeelden zetten vijf velden vast: `HUMAX_HOST`, `WEB_BIND`,
+`WEB_PORT`, `SYNC_INTERVAL_MINUTES` en `TZ`. Wil je het interval via de
+webinterface wijzigen? Verwijder dan `SYNC_INTERVAL_MINUTES` uit Compose
+en maak de container opnieuw aan.
+
+Wil je bijvoorbeeld automatisch controleren, de bewaartermijn en de encoder ook
 centraal beheren? Voeg dit toe onder het bestaande `environment:`:
 
 ```yml
       AUTO_SYNC: "true"
-      SYNC_INTERVAL_MINUTES: "3"
       AUTO_DELETE: "false"
       RETENTION_DAYS: "14"
       QUICK_SYNC: "true"
@@ -311,8 +310,8 @@ Maak eerst een back-up van de opnames en instellingen. Volg daarna de
 De FTP-implementatie is getest met de iHDR-5200C. De tuner moet aanstaan
 en het IP-adres van de NAS kunnen bereiken. De software ondersteunt geen
 ontsleuteling. Gebruik alleen opnames die je mag kopiëren. Andere modellen
-en andere FTP-lijstformaten zijn niet getest. De container ondersteunt
-Docker bridge en het Linux-hostnetwerk. Op arm64 gebruik je de CPU.
+en andere FTP-lijstformaten zijn niet getest. Gebruik Docker Engine met
+het Linux-hostnetwerk. Op arm64 gebruik je de CPU.
 
 ## Ontwikkeling
 

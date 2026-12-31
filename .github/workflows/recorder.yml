@@ -29,16 +29,13 @@ jobs:
         run: |
           docker compose config --quiet
           docker compose -f docker-compose.qsv.yml config --quiet
-          docker compose -f docker-compose.host.yml config --quiet
           docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" -t recorder:test .
       - name: Test FTP, retention, web interface and FFmpeg
         run: |
           docker run --rm --network none -v "$GITHUB_WORKSPACE:/tests:ro" -w /tests \
             recorder:test python -m unittest -bv
-      - name: Test Docker port mappings, active FTP and host mode
-        run: |
-          bash ci/smoke.sh bridge
-          bash ci/smoke.sh host
+      - name: Test HTTP and active FTP on the host network
+        run: bash ci/smoke.sh
       - name: Save tested release image
         if: startsWith(github.ref, 'refs/tags/v')
         run: docker save recorder:test | gzip -1 > "recorder-${{ matrix.arch }}.tar.gz"
@@ -110,7 +107,7 @@ jobs:
         run: docker logout ghcr.io
       - name: Prepare and validate Compose files
         run: |
-          for file in docker-compose.yml docker-compose.qsv.yml docker-compose.host.yml; do
+          for file in docker-compose.yml docker-compose.qsv.yml; do
             sed "s|$IMAGE:latest|$IMAGE:$VERSION|" "$file" > "${file%.yml}.pinned.yml"
             sed -i "s|$IMAGE:latest|$IMAGE:$CHANNEL|" "$file"
           done
@@ -123,5 +120,5 @@ jobs:
           if [[ "$CHANNEL" == beta ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
             --title "Recorder $VERSION" --generate-notes \
-            --notes "Linux amd64 en arm64 · $IMAGE:$VERSION · kanaal $CHANNEL. Zie INSTALLATIE.md. Kies één Compose-bestand: bridge met CPU of Intel (qsv), of hostnetwerk (host). Met pinned zet je de versie vast." \
+            --notes "Linux amd64 en arm64 · $IMAGE:$VERSION · kanaal $CHANNEL. Alleen hostnetwerk. Kies het Compose-bestand voor CPU of Intel (qsv). Met pinned zet je de versie vast. Pas HUMAX_HOST en WEB_BIND aan. SYNC_INTERVAL_MINUTES staat op 3. Zie INSTALLATIE.md voor de overstap." \
             docker-compose*.yml INSTALLATIE.md

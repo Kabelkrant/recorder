@@ -15,10 +15,9 @@ een aantal eigenschappen die van belang zijn voor betrouwbare overdrachten.
 | Bestanden | `.ts` met eventuele `.hmt`, `.nts` en `.thm` |
 
 Bij actieve FTP gebruikt Recorder afwisselend TCP 51000–51003. Er is één
-overdracht tegelijk. Een bezette poort wordt overgeslagen. In hostmodus
-gebruikt `PORT` het lokale adres van de controleverbinding; bij Docker
-bridge geeft `FTP_ACTIVE_IP` het bereikbare serveradres aan. De client
-luistert in de container. De bron van de terugverbinding moet gelijk
+overdracht tegelijk. Een bezette poort wordt overgeslagen. Recorder
+gebruikt het Linux-hostnetwerk en geeft via `PORT` het lokale adres van
+de controleverbinding door. De bron van de terugverbinding moet gelijk
 zijn aan het adres van de FTP-server op de controleverbinding.
 
 Een opname die nog loopt is al leesbaar. Tijdens een test leverde `RETR`

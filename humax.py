@@ -37,7 +37,6 @@ class Endpoint:
     host: str
     port: int = 21
     pin: str | None = field(default=None, repr=False)
-    active_ip: str = ""
     connect_timeout: int = 5
 
 
@@ -46,10 +45,8 @@ class UnexpectedDataPeer(OSError):
 
 
 class ActiveFTP(ftplib.FTP):
-    active_ip = ""
-
     def ntransfercmd(self, cmd, rest=None):
-        # Bind lokaal. Bij bridge-NAT moet PORT het LAN-adres van de host bevatten.
+        # Gebruik voor PORT hetzelfde lokale adres als voor de controleverbinding.
         with socket.socket() as listener:
             ip = self.sock.getsockname()[0]
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -63,7 +60,7 @@ class ActiveFTP(ftplib.FTP):
                         raise
             listener.listen(1)
             listener.settimeout(self.timeout)
-            self.sendport(self.active_ip or ip, port)
+            self.sendport(ip, port)
             response = self.sendcmd(cmd)
             if not response.startswith(("150", "125")):
                 raise ftplib.error_reply(response)
@@ -72,7 +69,7 @@ class ActiveFTP(ftplib.FTP):
                 data.close()
                 raise UnexpectedDataPeer(
                     f"Onverwachte afzender op FTP-datapoort {port}. "
-                    "Controleer of Docker het bronadres van de Humax behoudt.")
+                    "Controleer of het netwerk het bronadres van de Humax behoudt.")
             data.settimeout(self.timeout)
             return data, None
 
@@ -112,7 +109,6 @@ def connect(config):
     else:
         user, password = "HumaxFTP", endpoint.pin
     ftp = ActiveFTP(timeout=endpoint.connect_timeout)
-    ftp.active_ip = endpoint.active_ip
     ftp.encoding = "utf-8"
     ftp.set_pasv(False)
     try:

@@ -317,7 +317,7 @@ function logs() {
   $("events").replaceChildren(...(rows.length ? rows : [node("div","Geen meldingen")]));
 }
 
-const generalFields=["host","ftpPort","activeIp","timezone","interval","connectTimeout","stableChecks","days","layout"];
+const generalFields=["host","ftpPort","timezone","interval","connectTimeout","stableChecks","days","layout"];
 const videoFields=["encoder","intel","audio","speed"];
 function showSources() {
   document.querySelectorAll("[data-source]").forEach(label=>{
@@ -332,7 +332,7 @@ function showSources() {
   $("listener").querySelector("button").disabled=!!(state.locked.bind && state.locked.port);
   $("options").querySelector(".accent").disabled=[...generalFields,"pin","cleanup","automatic"].every(k=>state.locked[k]);
   $("restart").hidden=!state.restart;
-  $("restart").textContent="Herstart de container om het nieuwe luisteradres of de interne poort toe te passen. Controleer ook de poortkoppelingen in Compose.";
+  $("restart").textContent="Herstart de container om het nieuwe luisteradres of de HTTP-poort toe te passen.";
 }
 
 async function saveChanges(values) {
@@ -510,7 +510,7 @@ $("options").onsubmit=async e=>{
   const days=Number($("days").value);
   if (cleanup && (!state.options.cleanup || days<state.options.days)
     && !confirm(`Opnames die minstens ${days} dag(en) ontbreken kunnen bij de volgende controle definitief worden gewist. Doorgaan?`)) return;
-  const edits={automatic:$("automatic").checked,cleanup,days,host:$("host").value.trim(),activeIp:$("activeIp").value.trim(),ftpPort:Number($("ftpPort").value),
+  const edits={automatic:$("automatic").checked,cleanup,days,host:$("host").value.trim(),ftpPort:Number($("ftpPort").value),
     interval:Number($("interval").value),connectTimeout:Number($("connectTimeout").value),
     stableChecks:Number($("stableChecks").value),timezone:$("timezone").value.trim(),layout:$("layout").value};
   if ($("pin").value) edits.pin=$("pin").value;

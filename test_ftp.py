@@ -1,4 +1,4 @@
-"""FTP-test met echte TCP-verbindingen, lokaal en vanuit de Docker-bridge in CI."""
+"""Test actieve FTP via loopback, lokaal en met het Docker-hostnetwerk."""
 from concurrent.futures import ThreadPoolExecutor
 import inspect
 import os
@@ -15,8 +15,9 @@ import preferences
 LINE = b"-rw-r--r-- 1 root root 4 Jan 01 10:00 Test.ts\r\n"
 
 
-def peer(listener, expected, destination):
+def peer(listener):
     """Simuleer alleen LIST en RETR. Verbind uitsluitend met ons eigen testadres."""
+    destination = listener.getsockname()[0]
     ports = []
     connection, _ = listener.accept()
     with connection, connection.makefile("rb") as stream:
@@ -37,7 +38,7 @@ def peer(listener, expected, destination):
             if cmd.startswith("PORT "):
                 *ip, high, low = cmd[5:].split(",")
                 port = int(high) * 256 + int(low)
-                if ".".join(ip) != expected or port not in humax.DATA_PORTS:
+                if ".".join(ip) != destination or port not in humax.DATA_PORTS:
                     raise AssertionError("Onjuist adres of poort in PORT")
                 ports.append(port)
             elif cmd in ("LIST", "RETR Test.ts"):
@@ -58,10 +59,9 @@ def peer(listener, expected, destination):
     return ports
 
 
-def exercise(host, port, active_ip, count):
+def exercise(port, count):
     with humax.ActiveFTP(timeout=5) as ftp:
-        ftp.connect(host, port)
-        ftp.active_ip = active_ip
+        ftp.connect("127.0.0.1", port)
         for _ in range(count):
             files, _ = humax.listing(ftp)
             assert files["Test.ts"][0] == 4
@@ -70,40 +70,36 @@ def exercise(host, port, active_ip, count):
             assert received == b"test"
 
 
-def run_test(host, active_ip, count, container=None):
+def run_test(count, container=None):
     with socket.socket() as listener, ThreadPoolExecutor(max_workers=1) as pool:
-        listener.bind((host, 0))
+        listener.bind(("127.0.0.1", 0))
         listener.listen(1)
         listener.settimeout(10)
         port = listener.getsockname()[1]
-        future = pool.submit(peer, listener, active_ip or host, host)
+        future = pool.submit(peer, listener)
         if container:
-            # De testclient gebruikt de instellingen en FTP-code uit het gebouwde image.
-            code = ("import sys, library, humax\n" + inspect.getsource(exercise) +
-                    "\ntarget = library.endpoint()\n"
-                    "exercise(target.host, int(sys.argv[1]), target.active_ip, int(sys.argv[2]))")
+            code = ("import sys, humax\n" + inspect.getsource(exercise) +
+                    "\nexercise(int(sys.argv[1]), int(sys.argv[2]))")
             user = f"{os.getuid()}:{os.getgid()}"
             subprocess.run(["docker", "exec", "-u", user, container, "python", "-c", code, str(port), str(count)],
                            check=True, timeout=40)
         else:
-            exercise(host, port, active_ip, count)
+            exercise(port, count)
         return future.result(timeout=10)
 
 
 class ActiveFTPTests(unittest.TestCase):
-    def test_host_and_bridge(self):
-        for address in ("", "192.168.1.20"):
-            with self.subTest(address=address):
-                ports = run_test("127.0.0.1", address, 50)
-                self.assertEqual(len(ports), 100)
-                self.assertEqual(set(ports), set(humax.DATA_PORTS))
+    def test_host_network(self):
+        ports = run_test(50)
+        self.assertEqual(len(ports), 100)
+        self.assertEqual(set(ports), set(humax.DATA_PORTS))
 
     def test_occupied_port(self):
         with socket.socket() as occupied:
             occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             occupied.bind(("127.0.0.1", 51000))
             occupied.listen(1)
-            ports = run_test("127.0.0.1", "", 5)
+            ports = run_test(5)
         self.assertEqual(set(ports), {51001, 51002, 51003})
 
     def test_unexpected_peer(self):
@@ -124,12 +120,13 @@ class ActiveFTPTests(unittest.TestCase):
         defaults = preferences.DEFAULTS
         self.assertEqual(preferences.listener(defaults), ("127.0.0.1", 8045))
         overrides, _ = preferences.environment({"FTP_ACTIVE_IP": "192.168.1.20"})
-        self.assertEqual(preferences.listener(defaults | overrides), ("0.0.0.0", 8045))
+        self.assertEqual(overrides, {})
+        self.assertEqual(preferences.listener(defaults | overrides), ("127.0.0.1", 8045))
         self.assertEqual(preferences.listener(defaults | {"bind":"192.168.1.20", "port":8080}),
                          ("192.168.1.20", 8080))
 
 
 if __name__ == "__main__":
-    gateway, container_id = sys.argv[1:]
-    ports = run_test(gateway, gateway, 8, container_id)
+    container_id, = sys.argv[1:]
+    ports = run_test(8, container_id)
     assert len(ports) == 16 and set(ports) == set(humax.DATA_PORTS)

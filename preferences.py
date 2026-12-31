@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 LAN = tuple(map(IPv4Network, ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 NAMES = {
     "host": "HUMAX_HOST", "ftpPort": "HUMAX_PORT", "pin": "HUMAX_PIN",
-    "activeIp": "FTP_ACTIVE_IP",
     "layout": "FOLDER_LAYOUT",
     "bind": "WEB_BIND", "port": "WEB_PORT", "access": "WEB_ACCESS_CODE",
     "timezone": "TZ", "automatic": "AUTO_SYNC", "interval": "SYNC_INTERVAL_MINUTES",
@@ -20,7 +19,7 @@ NAMES = {
 }
 VIDEO = {"encoder", "speed", "audio", "intel"}
 DEFAULTS = {
-    "host": "", "ftpPort": 21, "activeIp": "", "bind": "auto", "port": 8045,
+    "host": "", "ftpPort": 21, "bind": "auto", "port": 8045,
     "timezone": "Europe/Amsterdam", "automatic": True, "interval": 3,
     "connectTimeout": 5, "stableChecks": 2, "cleanup": False, "days": 7, "encoder": "cpu",
     "speed": 0, "audio": "auto", "intel": "qsv",
@@ -48,7 +47,7 @@ def validate(key, value):
             return
         if key == "layout" and value in ("YYYY-MM-DD", "YYYY/MM/DD", "YYYY-MM", "flat", "legacy"):
             return
-        if (key == "activeIp" and not value) or (key == "bind" and value == "auto"):
+        if key == "bind" and value == "auto":
             return
         if key == "encoder" and value in ("cpu", "auto", "required"):
             return
@@ -62,7 +61,7 @@ def validate(key, value):
                 return
             except (ValueError, ZoneInfoNotFoundError, OSError):
                 raise ValueError("TZ: gebruik een geldige tijdzone, bijvoorbeeld Europe/Amsterdam.") from None
-        if key in ("host", "bind", "activeIp"):
+        if key in ("host", "bind"):
             try:
                 addr = IPv4Address(value)
             except ValueError:
@@ -117,11 +116,7 @@ def apply_timezone(zone):
 
 def listener(options):
     bind = options["bind"]
-    if bind == "auto":
-        # Bridge: Docker bepaalt het gepubliceerde adres. Host: alleen lokaal,
-        # tenzij de beheerder een specifiek LAN-adres heeft opgegeven.
-        bind = "0.0.0.0" if options["activeIp"] else "127.0.0.1"
-    return bind, options["port"]
+    return ("127.0.0.1" if bind == "auto" else bind), options["port"]
 
 
 # Leg de expliciete variabelen vast voordat het proces zelf TZ instelt.
