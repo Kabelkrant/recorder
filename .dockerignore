@@ -9,6 +9,7 @@
 !monitor.py
 !remnants.py
 !transcode.py
+!preview.py
 !server.py
 !start.py
 !preferences.py

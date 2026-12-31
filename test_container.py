@@ -18,6 +18,7 @@ import library as lib
 import media
 import monitor
 import preferences as pref
+import preview
 import remnants
 import server
 import sidecar as sc
@@ -542,11 +543,18 @@ class ContainerTests(unittest.TestCase):
     def test_hw_retry_and_live_progress(self):
         lib.put("encoder", "required")
         def encode(inputs, target, route, *, info, progress, **kwargs):
+            self.assertTrue(kwargs["preview"])
+            self.assertIsNone(progress.preview)
             if route == "qsv":
                 target.write_bytes(b"partial")
+                stream = progress.preview = preview.Preview(target.parent)
+                stream.video.write_bytes(b"partial")
+                stream.index.write_bytes(b"partial")
                 raise ValueError()
             self.assertEqual(route, "vaapi")
             self.assertFalse(target.exists())
+            self.assertFalse((target.parent/"stream.mp4").exists())
+            self.assertFalse((target.parent/"stream.m3u8").exists())
             progress.report({"out_time_us":"50000000","speed":" 2.45x"})
             with patch.object(sc, "save") as save:
                 job = self.get().json["conversion"]
@@ -572,6 +580,8 @@ class ContainerTests(unittest.TestCase):
         old = self.movie.parent / ".recorder-video-1234ab_c"
         old.mkdir()
         (old / "proxy.mp4").write_bytes(b"partial")
+        for name in ("stream.mp4", "stream.m3u8", "stream.m3u8.tmp"):
+            (old / name).write_bytes(b"partial")
         foreign = self.movie.parent / ".recorder-video-abcd1234"
         foreign.mkdir()
         (foreign / "preview.jpg").symlink_to(self.movie)
@@ -588,6 +598,78 @@ class ContainerTests(unittest.TestCase):
         self.assertTrue((foreign / "preview.jpg").is_symlink())
         self.assertTrue((legacy / "proxy.mp4").exists())
         self.assertTrue(self.movie.exists())
+
+    def test_preview_access_and_handoff(self):
+        job = media.Progress(self.number, 100)
+        with patch.object(media, "_progress", job), sc.video_workspace(lib.DATA) as work:
+            stream = job.preview = preview.Preview(work)
+            path = f"/media/{self.number}/preview/{stream.key}/"
+            stream.video.write_bytes(b"initfirstlastunfinished")
+            stream.index.write_text('#EXTM3U\n#EXT-X-MAP:URI="stream.mp4",BYTERANGE="4@0"\n'
+                                    '#EXTINF:2.000000,\n#EXT-X-BYTERANGE:5@4\nstream.mp4\n')
+            job.report({"out_time_us":"3200000"})
+            self.assertNotIn("preview", media.progress())
+            self.assertEqual(self.get(path+"index.m3u8").status_code, 404)
+            with stream.index.open("a") as out:
+                out.write('#EXTINF:2.000000,\n#EXT-X-BYTERANGE:4@9\nstream.mp4\n')
+            job.report({"out_time_us":"5500000"})
+            with patch.object(Path, "lstat", side_effect=AssertionError):
+                result = self.get("/api/progress").json["conversion"]
+                self.assertEqual((result["preview"],result["available"],result["seconds"]), (stream.key,4,5))
+            with self.get(path+"index.m3u8") as res:
+                self.assertIn(b"#EXT-X-PLAYLIST-TYPE:EVENT", res.data)
+                self.assertIn(b"1.m4s", res.data)
+                self.assertNotIn(b"stream.mp4", res.data)
+                self.assertNotIn(b"ENDLIST", res.data)
+                self.assertIn("no-store", res.headers["Cache-Control"])
+            for name,expected in [("init.mp4",b"init"),("0.m4s",b"first"),("1.m4s",b"last")]:
+                with self.get(path+name) as res:
+                    self.assertEqual(res.data,expected)
+            with self.get(path+"1.m4s", headers={"Range":"bytes=1-2"}) as res:
+                self.assertEqual((res.status_code,res.data),(206,b"as"))
+            for name in ("2.m4s","stream.mp4","proxy.mp4","stream.m3u8","../init.mp4"):
+                self.assertEqual(self.get(path+name).status_code,404)
+            for wrong in (self.number,stream.key):
+                self.assertEqual(self.get(path.replace(wrong,"other")+"init.mp4").status_code,404)
+            self.assertEqual(self.get(f"/media/{self.number}/proxy").status_code,404)
+            self.post("logout")
+            for name in ("index.m3u8","init.mp4","0.m4s"):
+                self.assertEqual(self.get(path+name).status_code,401)
+            self.login()
+            with patch.object(preview.threading, "Timer") as timer:
+                stream.finish(self.number)
+                timer.return_value.start.assert_called_once()
+                expire = timer.call_args.args[1]
+                self.addCleanup(lambda: expire() if (self.number,stream.key) in preview._handoffs else None)
+        with self.get(path+"index.m3u8") as res:
+            self.assertIn(b"#EXT-X-ENDLIST",res.data)
+        with self.get(path+"0.m4s") as res:
+            self.assertEqual(res.data,b"first")
+        expire()
+        self.assertEqual(self.get(path+"0.m4s").status_code,404)
+
+    def test_preview_invalid_ranges_and_encoder_retry(self):
+        job = media.Progress(self.number, None)
+        with patch.object(media, "_progress", job), sc.video_workspace(lib.DATA) as work:
+            stream = job.preview = preview.Preview(work)
+            stream.video.write_bytes(b"initfirstlast")
+            header = '#EXT-X-MAP:URI="stream.mp4",BYTERANGE="4@0"\n'
+            first = '#EXTINF:2,\n#EXT-X-BYTERANGE:5@4\nstream.mp4\n'
+            for span in ("5@9","4@7","1@20","0@9"):
+                stream.index.write_text(header+first+f"#EXTINF:2,\n#EXT-X-BYTERANGE:{span}\nstream.mp4\n")
+                stream.update()
+                self.assertIsNone(stream.playlist)
+            stream.index.write_text(header+first+'#EXTINF:2,\n#EXT-X-BYTERANGE:4@9\nstream.mp4\n')
+            stream.update()
+            self.assertEqual(job.snapshot()["available"],4)
+            self.assertIsNone(job.snapshot()["duration"])
+            path = f"/media/{self.number}/preview/{stream.key}/"
+            stream.video.unlink()
+            stream.video.symlink_to(self.movie)
+            self.assertEqual(self.get(path+"0.m4s").status_code,404)
+            job.start("Intel VAAPI")
+            self.assertNotIn("preview",job.snapshot())
+            self.assertEqual(self.get(path+"index.m3u8").status_code,404)
 
     def test_ranges(self):
         response = self.get(f"/media/{self.number}/original", headers={"Range":"bytes=2-4"})

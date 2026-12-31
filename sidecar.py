@@ -75,7 +75,8 @@ def recover_video(parent, name):
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         names = set(os.listdir(fd))
-        if os.fstat(fd).st_uid != os.geteuid() or names - {"preview.jpg", "proxy.mp4"}:
+        allowed = {"preview.jpg", "proxy.mp4", "stream.mp4", "stream.m3u8", "stream.m3u8.tmp"}
+        if os.fstat(fd).st_uid != os.geteuid() or names - allowed:
             return False
         for item in names:
             info = os.stat(item, dir_fd=fd, follow_symlinks=False)

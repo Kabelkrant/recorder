@@ -97,6 +97,15 @@ function updateMeter(kind, job) {
 function updateMeters() {
   updateMeter("download",state.download);
   updateMeter("conversion",state.conversion);
+  updatePlayer();
+  const active = document.querySelector(".recording.converting");
+  if (active) {
+    const available = active.dataset.id===state.conversion?.id && !!state.conversion.preview;
+    active.classList.toggle("playable", available);
+    const icon = active.querySelector(".play");
+    if (available && !icon) addPlay(active.querySelector(".thumbnail"));
+    if (!available) icon?.remove();
+  }
 }
 
 function summary() {
@@ -113,22 +122,8 @@ function conversionMethod(item) {
   return {qsv:"Intel Quick Sync",vaapi:"Intel VAAPI",hybrid:"Quick Sync + CPU",cpu:"CPU"}[item.pipeline] || item.codec;
 }
 
-function show(item) {
-  current = item;
-  const ready = item.proxy === "klaar";
-  $("name").textContent = item.title;
-  video.hidden = $("mp4").hidden = !ready;
-  if (ready) {
-    video.src = `/media/${item.id}/play`;
-    $("mp4").href = `/media/${item.id}/proxy`;
-  }
-  $("ts").href = `/media/${item.id}/original`;
-  $("retry").hidden = item.proxy !== "fout";
-  const method = conversionMethod(item);
-  $("detail").textContent = ready ? `360p · H.264 · ${method} · Origineel ${size(item.size)}` :
-    `Proxy: ${item.proxy}. Je kunt het origineel downloaden en in VLC openen.`;
-  $("player").showModal();
-  if (ready) video.play().catch(() => {});
+function addPlay(thumb) {
+  thumb.insertAdjacentHTML("beforeend",'<svg viewBox="0 0 24 24" class="play"><path d="M6 4l13 8-13 8z"/></svg>');
 }
 
 const recordingTime = new Intl.DateTimeFormat("nl-NL",{hour:"2-digit",minute:"2-digit"});
@@ -152,6 +147,7 @@ function recordingRow(item) {
   }
 
   const ready = item.proxy === "klaar";
+  if (item.proxy==="bezig") el.classList.add("converting");
   const thumb = node("span", undefined, "thumbnail");
   thumb.setAttribute("aria-hidden", "true");
   if (item.poster) {
@@ -160,7 +156,7 @@ function recordingRow(item) {
     image.loading = "lazy";
     image.src = `/media/${item.id}/poster`;
     image.onerror = () => image.remove();
-    if (ready) thumb.innerHTML = '<svg viewBox="0 0 24 24" class="play"><path d="M6 4l13 8-13 8z"/></svg>';
+    if (ready) addPlay(thumb);
     thumb.prepend(image);
   } else if (item.remote) {
     thumb.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg>';
@@ -530,7 +526,7 @@ $("videoOptions").onsubmit=async e=>{
   if (await post("video",edits)) toast("Opgeslagen voor de volgende conversie");
 };
 $("close").onclick=()=>$("player").close();
-$("player").onclose=()=>{ video.removeAttribute("src"); video.load(); };
+$("player").onclose=()=>{ if (!$("player").open) closePlayer(); };
 $("retry").onclick=async()=>{ if (await post(`items/${current.id}/retry`)) $("player").close(); };
 $("copy").onclick=async()=>{
   try { await navigator.clipboard.writeText($("report").textContent); toast("Rapport gekopieerd"); }

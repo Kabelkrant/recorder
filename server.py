@@ -1,6 +1,7 @@
 """Webinterface, FTP-controles en wachtrij. Start één instantie per catalogus."""
 from datetime import datetime, timedelta
 from ipaddress import IPv4Address
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -103,7 +104,7 @@ def logout():
 @app.after_request
 def headers(response):
     response.headers.update({
-        "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+        "Content-Security-Policy": "default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, no-store",
         "X-Accel-Buffering": "no",
@@ -328,6 +329,15 @@ def old_proxies():
         abort(409, "Controleer de maprechten en of er een synchronisatie actief is. Zoek daarna opnieuw.")
     finally:
         busy.release()
+
+
+@app.get("/media/<number>/preview/<key>/<name>")
+def preview(number, key, name):
+    try:
+        data, mime = media.preview_part(number, key, name)
+        return send_file(BytesIO(data), mimetype=mime, conditional=True, etag=False)
+    except (OSError, KeyError, ValueError):
+        abort(404)
 
 
 @app.get("/media/<number>/<kind>")

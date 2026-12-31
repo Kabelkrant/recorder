@@ -1,7 +1,9 @@
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -10,6 +12,38 @@ import transcode as tc
 
 
 class VideoTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg ontbreekt")
+    def test_preview_fragments_and_final_mp4(self):
+        with tempfile.TemporaryDirectory() as work:
+            src, target = Path(work)/"test.ts", Path(work)/"proxy.mp4"
+            subprocess.run(tc.FF + ["-f","lavfi","-i","testsrc2=size=640x360:rate=25:duration=6",
+                           "-f","lavfi","-i","anullsrc=duration=6","-c:v","mpeg2video","-c:a","aac",
+                           "-f","mpegts",str(src)], check=True)
+            job = tc.Progress("movie",6)
+            info = tc.probe(src)
+            self.assertEqual(tc.audio_mode(info,"auto"),"copy")
+            duration = tc.encode(tc.TS + ["-i",str(src)],target,"cpu",info=info,progress=job,
+                                 audio="copy",preview=True)
+            self.assertAlmostEqual(duration,6,delta=0.15)
+            self.assertAlmostEqual(job.snapshot()["available"],6,delta=0.15)
+            self.assertEqual(job.proxy_info["video"]["height"],360)
+            self.assertEqual(job.proxy_info["audio"][0]["codec_name"],"aac")
+            stream = job.preview
+            init = stream.read("init.mp4")[0]
+            for name in ("0.m4s","1.m4s","2.m4s"):
+                subprocess.run(tc.FF + ["-xerror","-i","pipe:0","-map","0:v","-map","0:a","-f","null","-"],
+                               input=init+stream.read(name)[0],check=True,timeout=10)
+            def packets(path):
+                return subprocess.check_output(tc.FF + ["-i",str(path),"-map","0:v","-map","0:a",
+                                                        "-c","copy","-f","streamhash","pipe:1"],timeout=10)
+            encoded = packets(stream.video)
+            # De MP4 moet zelfstandig blijven werken nadat de tijdelijke set weg is.
+            stream.video.unlink()
+            stream.index.unlink()
+            self.assertEqual(packets(target),encoded)
+            # De AAC-tijdstempel kan één beeld vóór het eerste videobeeld liggen.
+            self.assertIn(int(tc.inspect_file(target,proxy=True)["streams"][0]["nb_frames"]),(150,151))
+
     def test_interlaced_and_anamorphic(self):
         stream = {"codec_type":"video", "codec_name": "h264", "display_aspect_ratio": "16:9",
                   "width": 1440, "height": 1080, "field_order": "tt"}

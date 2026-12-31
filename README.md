@@ -24,6 +24,8 @@ maakt automatisch een lichte MP4-versie voor de browser.
 - Informatie per opname: Humax-programmagids, technische gegevens van het
   origineel en van de proxy.
 - H.264 op 360p met AAC, miniaturen, voortgang en optionele Intel-videoversnelling.
+- Al tijdens de conversie [kijken en doorspoelen](INSTALLATIE.md#afspelen-tijdens-de-conversie)
+  tot het laatste complete fragment.
 - Originele `.ts` voor VLC en de kleinere `.mp4` afzonderlijk downloaden.
 - Logboek en ingebouwde diagnose voor FTP, opslag en video-encoding.
 - Optioneel lokaal opruimen na een instelbare bewaartermijn (standaard
@@ -199,6 +201,12 @@ verwerking** om alleen actieve opnames te zien. Terwijl de volgende opname
 binnenkomt, kan Recorder voor de vorige al een miniatuur en een proxy maken.
 Er loopt maximaal één download en één videoconversie tegelijk.
 
+Zodra de download klaar is en de eerste twee videofragmenten beschikbaar
+zijn, verschijnt een mintgroen afspeelsymbool. De afspeelbalk toont hoeveel
+je al hebt bekeken en hoe ver je kunt doorspoelen. Na de conversie neemt
+de gewone MP4 het over. Houd tijdens het afronden tijdelijk ruimte vrij
+voor twee versies van de 360p-video naast het origineel.
+
 Geeft de Humax herhaaldelijk een lege FTP-lijst terug, bijvoorbeeld na
 formatteren, dan verschijnt **Niet gevonden op Humax** bij gesynchroniseerde
 opnames. Een lege lijst start geen bewaartermijn en verwijdert geen bestanden.
@@ -341,3 +349,6 @@ publiceren na de tests een prerelease met versietag en `beta`; een tag als
 De eigen code valt onder de [MIT-licentie](LICENSE). Voor meegeleverde
 software, waaronder FFmpeg en de Intel-driver, gelden de eigen licenties.
 Zie de copyrightbestanden in `/usr/share/doc` van het image.
+De speler laadt [hls.js Light 1.7.5](https://github.com/video-dev/hls.js/releases/tag/v1.7.5)
+lokaal uit het image. Zie de [auteursrechten](static/vendor/hls-1.7.5/LICENSE)
+en [Apache-2.0-licentie](static/vendor/hls-1.7.5/Apache-2.0.txt).

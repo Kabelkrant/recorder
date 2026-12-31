@@ -265,11 +265,11 @@ Recorder en controleer de rechten na het opslaan nogmaals.
 4. Terwijl de volgende opname wordt gedownload, kan Recorder al een miniatuur
    maken en daarna de 360p-video converteren. De videowachtrij verwerkt één
    opname tegelijk. Lukt het niet om een beeld uit de `.ts` te halen, dan
-   probeert Recorder het opnieuw met de voltooide MP4. Het afspeelsymbool
-   verschijnt zodra de MP4 klaar is. Klik op de miniatuur of op de regel
+   probeert Recorder het opnieuw met de voltooide MP4. Het mintgroene afspeelsymbool
+   geeft aan dat je al tijdens de conversie kunt kijken. Klik op de miniatuur of op de regel
    ernaast om een opname te openen. Met **↑** en **↓** ga je door de lijst,
    met **Enter** open je de geselecteerde opname. Het slotje rechts bedien
-   je apart. **Download proxy** levert de 360p-versie als `.mp4`.
+   je apart. **Download proxy** levert de 360p-versie zodra de `.mp4` klaar is.
    **Download origineel** levert de ongewijzigde `.ts` voor bijvoorbeeld VLC. De eerste
    audiostream wordt indien aanwezig gekopieerd of omgezet naar AAC. Extra geluidssporen
    en ondertiteling blijven alleen in het origineel. Bij een conversiefout
@@ -309,6 +309,36 @@ gemiddelde snelheid over die periode.
 De webinterface vraagt tijdens het verwerken elke seconde de voortgang
 op uit het geheugen. Daarvoor leest Recorder geen opnamebestanden en
 schrijft het geen voortgang naar schijf.
+
+### Afspelen tijdens de conversie
+
+Recorder begint na de volledige download met converteren. Je kunt kijken
+zodra er twee complete fragmenten van ongeveer twee seconden klaar zijn.
+Open je de opname eerder, dan wacht de speler daarop. Sommige browsers
+vragen je nog een keer op **Afspelen** te drukken.
+
+De afspeelbalk toont drie delen:
+
+- **Mintgroen:** tot de huidige afspeelpositie.
+- **Lichtgrijs:** al beschikbaar om verder te kijken.
+- **Donkergrijs:** nog in bewerking.
+
+Klik of sleep op de balk om te springen. Met de focus op de balk springen
+**←** en **→** vijf seconden. Je kunt tot het einde van het beschikbare
+deel zoeken. De balk volgt de complete fragmenten en kan daardoor iets
+achterlopen op het conversiepercentage. Bij een onbekende speelduur groeit
+de balk met de beschikbare video en staat er rechts `–:–`.
+
+Haal je de conversie in, dan wacht de speler en gaat hij verder zodra er
+meer beeld is. Sluiten van het venster stopt de conversie niet. Zodra de
+definitieve MP4 klaar is, schakelt de speler over naar de gewone bediening
+van de browser. De afspeelpositie en een eventuele pauze blijven behouden.
+
+De tijdelijke stream gebruikt HLS met gefragmenteerde MP4. De browser moet
+H.264 en eventueel AAC ondersteunen, met Media Source Extensions of ingebouwde
+HLS-ondersteuning. Lukt dat niet, dan kun je wachten op de MP4 of het
+origineel downloaden. De speler gebruikt dezelfde aanmelding als de rest
+van Recorder. Een extra poort, externe videodienst of instelling is niet nodig.
 
 ### Meten en begrenzen
 
@@ -490,6 +520,12 @@ overgeslagen. In **Logboek → Opschoning** staat hoeveel ruimte is vrijgemaakt.
 Dit staat los van automatisch verwijderen van opnames (`AUTO_DELETE`).
 
 Nieuwe conversies gebruiken een verborgen werkmap `.recorder-video-xxxxxxxx`.
+Daarin schrijft FFmpeg de fragmenten in één `stream.mp4` met een tijdelijke
+afspeellijst. Na de conversie maakt FFmpeg zonder hercodering de gewone MP4.
+Reserveer voor die laatste stap naast het origineel ongeveer tweemaal de
+grootte van de proxy. Recorder controleert de MP4 en ruimt de werkmap op.
+Bij een opgevraagde stream blijft het tijdelijke videobestand nog tien
+seconden open om de overgang voor kijkers op te vangen.
 De opstartscan ruimt achtergebleven eigen werkmappen op als ze niet vergrendeld
 zijn en alleen de verwachte tijdelijke bestanden bevatten.
 
@@ -585,6 +621,9 @@ nodig de bijbehorende back-up. Controleer na afloop de diagnose en de sloten.
 ## Ontwikkeltests
 
 In een aparte Python-omgeving met `requirements.txt`, FFmpeg en ffprobe:
-`python -m unittest -b`. Optioneel: `python browser_test.py` met Playwright
-en Chromium. De browsertest onderschept alle aanvragen met de Flask-testclient.
+`python -m unittest -b`. Optioneel: `python browser_test.py` en
+`python browser_preview_test.py` met Playwright en Chromium met H.264/AAC.
+De tweede test speelt een synthetische opname af tijdens de conversie en
+controleert de overgang naar MP4 voor twee kijkers. Beide browsertests
+onderscheppen alle aanvragen met de Flask-testclient.
 Zie `FTP-onderzoek.md` voor de beperkingen van de tuner.

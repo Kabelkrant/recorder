@@ -1,0 +1,232 @@
+"use strict";
+
+// Eén sessie per geopend venster. Een nieuwe encoderpoging krijgt een eigen URL.
+let playback, hlsLibrary;
+
+function loadHls() {
+  if (!hlsLibrary) hlsLibrary = new Promise((resolve,reject)=>{
+    const script = document.createElement("script");
+    script.src = "/static/vendor/hls-1.7.5/hls.light.min.js";
+    script.onload = ()=>resolve(window.Hls);
+    script.onerror = ()=>{ hlsLibrary=null; reject(new Error("HLS laden mislukt")); };
+    document.head.append(script);
+  });
+  return hlsLibrary;
+}
+
+function unloadSource() {
+  video.onloadedmetadata = video.onwaiting = video.onplaying = video.ontimeupdate = null;
+  video.onended = video.onerror = video.onclick = video.onvolumechange = null;
+  video.onplay = video.onpause = video.ondurationchange = null;
+  $("togglePlay").onclick = $("mute").onclick = $("expand").onclick = null;
+  $("seek").oninput = $("seek").onkeydown = $("volume").oninput = null;
+  $("screen").onfullscreenchange = null;
+  playback?.hls?.destroy();
+  if (playback) playback.hls = null;
+  video.pause();
+  video.removeAttribute("src");
+  video.removeAttribute("poster");
+  video.load();
+  video.controls = true;
+  $("screen").hidden = $("transport").hidden = true;
+}
+
+function closePlayer() {
+  unloadSource();
+  playback = current = null;
+}
+
+function show(item) {
+  if (playback) closePlayer();
+  current = item;
+  playback = {position:0, playing:true};
+  $("name").textContent = item.title;
+  $("ts").href = `/media/${item.id}/original`;
+  $("player").showModal();
+  updatePlayer();
+}
+
+function updatePlayer() {
+  if (!playback || !$("player").open) return;
+  const item = state.items.find(i=>i.id===current.id);
+  if (!item) {
+    $("player").close();
+    return;
+  }
+  current = item;
+  const ready = item.proxy==="klaar";
+  const job = item.proxy==="bezig" && state.conversion?.id===item.id ? state.conversion : null;
+  $("retry").hidden = item.proxy!=="fout";
+  $("mp4").hidden = !ready;
+  if (ready) $("mp4").href = `/media/${item.id}/proxy`;
+  else $("mp4").removeAttribute("href");
+  const source = ready ? "mp4" : job?.preview;
+  if (source!==playback.source) {
+    // Onthoud ook een bewuste pauze als FFmpeg wisselt van encoder of klaar is.
+    const position = video.readyState ? video.currentTime : playback.position;
+    const playing = playback.playing;
+    unloadSource();
+    playback = {source,position,playing,available:0};
+    if (ready) playFinal(playback);
+  }
+  if (playback.error) $("detail").textContent = playback.error;
+  else if (ready) {
+    $("detail").textContent = `360p · H.264 · ${conversionMethod(item)} · Origineel ${size(item.size)}`;
+  } else if (job) {
+    const catchingUp = source && !playback.started && playback.position>=job.available;
+    const label = catchingUp ? "Wachten op de vorige positie…" : source ? "Proxy maken" : "Wachten op de eerste fragmenten…";
+    const parts = [label,job.route];
+    if (job.percent!=null) parts.push(`${job.percent}%`);
+    if (job.speed) parts.push(job.speed.toLocaleString("nl-NL")+"×");
+    $("detail").textContent = parts.join(" · ");
+    if (source) {
+      playback.total = job.duration || item.duration;
+      playback.available = job.available;
+      if (!playback.started && !catchingUp) {
+        playback.started = true;
+        startPreview(playback);
+      }
+      drawTransport();
+    }
+  } else {
+    $("detail").textContent = `Proxy: ${item.proxy}. Je kunt het origineel downloaden en in VLC openen.`;
+  }
+}
+
+function playFinal(session) {
+  $("screen").hidden = false;
+  video.onloadedmetadata = ()=>{
+    if (session.position) video.currentTime = Math.min(session.position,video.duration);
+  };
+  video.onerror = ()=>{
+    session.error = "De browser kan de proxy niet afspelen. Je kunt de MP4 downloaden.";
+    updatePlayer();
+  };
+  video.src = `/media/${current.id}/play`;
+  if (session.playing) video.play().catch(()=>{});
+}
+
+async function startPreview(session) {
+  const url = `/media/${current.id}/preview/${session.source}/index.m3u8`;
+  const active = ()=>playback===session && $("player").open && !session.error;
+  const failed = ()=>{
+    if (!active()) return;
+    session.position = video.currentTime || session.position;
+    session.error = "Voorlopig afspelen lukt niet. De speler schakelt over zodra de MP4 klaar is.";
+    unloadSource();
+    updatePlayer();
+    refresh();
+  };
+  try {
+    const native = video.canPlayType("application/vnd.apple.mpegurl");
+    const Hls = native && !window.MediaSource ? null : await loadHls();
+    if (!active()) return;
+    video.controls = false;
+    if (current.poster) video.poster = `/media/${current.id}/poster`;
+    $("screen").hidden = $("transport").hidden = false;
+    video.onwaiting = ()=>{ session.waiting=true; drawTransport(); };
+    video.onplaying = ()=>{ session.waiting=false; drawTransport(); };
+    video.ontimeupdate = video.onvolumechange = drawTransport;
+    video.onplay = ()=>{ session.playing=true; drawTransport(); };
+    video.onpause = ()=>{
+      if (!video.ended && !video.error) session.playing=false;
+      drawTransport();
+    };
+    video.onended = ()=>{ session.waiting=true; drawTransport(); };
+    video.onerror = failed;
+    $("togglePlay").onclick = video.onclick = ()=>{
+      if (video.paused) video.play().catch(()=>{});
+      else video.pause();
+    };
+    $("mute").onclick = ()=>{
+      const silent = video.muted || !video.volume;
+      if (!video.volume) video.volume=1;
+      video.muted = !silent;
+    };
+    $("volume").oninput = e=>{ video.volume=Number(e.target.value); video.muted=false; };
+    const screen = $("screen");
+    $("expand").hidden = !screen.requestFullscreen && !video.webkitEnterFullscreen;
+    $("expand").onclick = ()=>{
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (screen.requestFullscreen) screen.requestFullscreen().catch(()=>{});
+      else video.webkitEnterFullscreen();
+    };
+    screen.onfullscreenchange = ()=>{
+      $("expand").setAttribute("aria-label",document.fullscreenElement ? "Volledig scherm verlaten" : "Volledig scherm");
+    };
+    $("seek").oninput = e=>seekPreview(Number(e.target.value));
+    $("seek").onkeydown = e=>{
+      if (["ArrowLeft","ArrowRight"].includes(e.key)) {
+        e.preventDefault();
+        seekPreview(video.currentTime+(e.key==="ArrowLeft" ? -5 : 5));
+      }
+    };
+    const extend = end=>{
+      if (!active() || !Number.isFinite(end)) return;
+      session.loaded = end;
+      if (session.playing && video.ended && end>video.currentTime+0.25) {
+        video.currentTime = Math.max(0,video.currentTime-0.1);
+        video.play().catch(()=>{});
+      }
+      drawTransport();
+    };
+    if (Hls?.isSupported()) {
+      const hls = session.hls = new Hls({enableWorker:false, lowLatencyMode:false,
+        startPosition:session.position, backBufferLength:30, maxBufferLength:20, maxMaxBufferLength:40});
+      hls.on(Hls.Events.ERROR,(_,data)=>{ if (data.fatal) failed(); });
+      hls.on(Hls.Events.LEVEL_UPDATED,(_,data)=>extend(data.details.totalduration));
+      hls.loadSource(url);
+      hls.attachMedia(video);
+    } else if (native) {
+      // Een groeiende HLS-stream kan in Safari een oneindige duur melden.
+      video.ondurationchange = ()=>extend(video.seekable.length ?
+        video.seekable.end(video.seekable.length-1) : video.duration);
+      video.src = url;
+    } else return failed();
+    video.onloadedmetadata = ()=>{ video.currentTime=session.position; };
+    drawTransport();
+    if (session.playing) video.play().catch(()=>{ if (active()) drawTransport(); });
+  } catch { failed(); }
+}
+
+function availableTime() {
+  const {available,loaded} = playback;
+  if (!playback.hls && video.seekable.length) {
+    return Math.min(available,video.seekable.end(video.seekable.length-1));
+  }
+  return Math.min(available,loaded || available);
+}
+
+function seekPreview(seconds) {
+  const limit = availableTime();
+  video.currentTime = Math.max(0,Math.min(seconds,limit-0.25));
+  drawTransport();
+}
+
+function drawTransport() {
+  if (!playback || $("transport").hidden) return;
+  const {total,waiting} = playback;
+  const available = availableTime();
+  const end = Math.max(available,total || 0,1);
+  const time = Math.min(available,video.currentTime);
+  const seek = $("seek");
+  seek.max = end;
+  seek.value = time;
+  seek.disabled = !video.readyState;
+  seek.style.setProperty("--played",`${100*time/end}%`);
+  seek.style.setProperty("--available",`${100*available/end}%`);
+  $("position").textContent = clock(Math.floor(time));
+  $("length").textContent = total ? clock(Math.round(end)) : "–:–";
+  const limit = `Beschikbaar tot ${clock(Math.floor(available))}`;
+  seek.setAttribute("aria-valuetext",`${$("position").textContent} · ${limit}`);
+  $("available").textContent = waiting && playback.playing && time>=available-0.5 ? "Wachten op conversie…" : limit;
+  const button = $("togglePlay");
+  button.title = video.paused ? "Afspelen" : "Pauzeren";
+  button.setAttribute("aria-label",button.title);
+  button.querySelector("path").setAttribute("d",video.paused ? "M6 4l13 8-13 8z" : "M6 5h4v14H6zM14 5h4v14h-4z");
+  const silent = video.muted || !video.volume;
+  $("mute").title = silent ? "Geluid aan" : "Geluid uit";
+  $("mute").setAttribute("aria-label",$("mute").title);
+  $("soundWaves").setAttribute("d",silent ? "M16 9l6 6m0-6l-6 6" : "M16 8q4 4 0 8M19 5q7 7 0 14");
+  $("volume").value = video.muted ? 0 : video.volume;
+}

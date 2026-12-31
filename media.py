@@ -11,6 +11,7 @@ import time
 
 import humax
 import library as lib
+import preview
 import sidecar as sc
 from transcode import (AUDIO, FF, INTERLACED, LABELS, RENDER, TEST, TS, VAAPI, Progress,
                        audio_mode, encode, inspect_file, probe, supports_qsv, technical, va_filter)
@@ -27,6 +28,17 @@ def qsv_available():
 def progress():
     current = _progress
     return current.snapshot() if current else None
+
+
+def preview_part(number, key, name):
+    current = _progress
+    stream = current.preview if current and current.number == number else None
+    if stream and stream.key == key:
+        try:
+            return stream.read(name)
+        except FileNotFoundError:
+            pass
+    return preview.handoff(number, key, name)
 
 
 def details(number, proxy):
@@ -122,9 +134,13 @@ def make_proxy(row, source, movie, paths, info, progress, options):
             lib.log(f"360p gestart via {LABELS[route]} · {AUDIO[audio]}{limit}: {row['title']}", "Video")
             try:
                 duration = encode(TS + ["-i", str(source)], movie, route, info=info, progress=progress,
-                                  speed=speed, audio=audio)
+                                  speed=speed, audio=audio, preview=True)
                 return duration, route, audio
             except FF_ERRORS as exc:
+                stream, progress.preview = progress.preview, None
+                if stream:
+                    stream.video.unlink(missing_ok=True)
+                    stream.index.unlink(missing_ok=True)
                 movie.unlink(missing_ok=True)
                 if audio == "copy" and isinstance(exc, (subprocess.CalledProcessError, ValueError)):
                     lib.log("Conversie met audiokopie mislukt, opnieuw met AAC snel.", "Video")
@@ -138,6 +154,16 @@ def make_proxy(row, source, movie, paths, info, progress, options):
 
 
 def convert(row):
+    global _progress
+    try:
+        _convert(row)
+    finally:
+        _progress = None
+        # Pas meten als de tijdelijke video en afspeellijst zijn opgeruimd.
+        lib.measure_free()
+
+
+def _convert(row):
     global _progress
     source = sc.safe(lib.DATA, row["path"])
     for ext in sc.DERIVED:
@@ -175,15 +201,12 @@ def convert(row):
                     lib.publish_poster(row, thumb)
                     poster = True
             movie = outputs[".mp4"] = work / "proxy.mp4"
-            try:
-                duration, route, audio = make_proxy(row, source, movie, paths, info, job, options)
-                elapsed = max(time.monotonic() - job.started, 0.001)
-                stats = f" in {elapsed:.1f} s (gemiddeld {duration / elapsed:.2f}×) · {AUDIO[audio]}"
-                if job.wall:
-                    stats += (f" · FFmpeg: {job.cpu:.1f} CPU-s ({100*job.cpu/job.wall:.0f}%, "
-                              f"{3600*job.cpu/duration:.0f} CPU-s/uur video)")
-            finally:
-                _progress = None
+            duration, route, audio = make_proxy(row, source, movie, paths, info, job, options)
+            elapsed = max(time.monotonic() - job.started, 0.001)
+            stats = f" in {elapsed:.1f} s (gemiddeld {duration / elapsed:.2f}×) · {AUDIO[audio]}"
+            if job.wall:
+                stats += (f" · FFmpeg: {job.cpu:.1f} CPU-s ({100*job.cpu/job.wall:.0f}%, "
+                          f"{3600*job.cpu/duration:.0f} CPU-s/uur video)")
             # Behoud het oude metadataveld voor eerdere versies van Recorder.
             codec = "CPU" if route == "cpu" else "Quick Sync"
         if not poster:
@@ -191,11 +214,12 @@ def convert(row):
             outputs[".jpg"] = thumb
         if lib.finish(row, outputs, codec, duration, pipeline=route, original_info=info.get("technical"),
                       proxy_info=None if reuse else job.proxy_info):
+            if not reuse and job.preview:
+                job.preview.finish(row["id"], on_close=lib.measure_free)
             lib.log(f"360p gereed via {LABELS.get(route, codec)}{stats}: {row['title']}", "Video")
 
 
 def process_next():
-    global _progress
     row = lib.claim()
     if not row:
         return False
@@ -210,8 +234,6 @@ def process_next():
             lib.log(f"{exc}. Hardware verplicht, geen CPU-terugval: {row['title']}", "Video")
         else:
             lib.log(f"Conversie mislukt: {row['title']} ({type(exc).__name__})", "Video")
-    finally:
-        _progress = None
     return True
 
 

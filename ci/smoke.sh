@@ -17,11 +17,14 @@ echo "Wacht op de inlogpagina (hostnetwerk)"
 curl -fsS --retry 20 --retry-all-errors --retry-delay 1 --retry-max-time 30 \
     --max-time 3 --output "$root/login.html" "$url/"
 grep -q 'Inloggen' "$root/login.html"
+curl -fsS --max-time 5 "$url/static/vendor/hls-1.7.5/hls.light.min.js" -o "$root/hls.js"
+test -s "$root/hls.js"
 curl -fsS "$url/static/recorder.svg" | grep -q '<svg'
 echo "Controleer authenticatie en bestandsrechten"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api")" == 401 ]]
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api/progress")" == 401 ]]
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api/items/test/info/program")" == 401 ]]
+[[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/media/test/preview/test/index.m3u8")" == 401 ]]
 [[ "$(stat -c '%a' "$root/config/toegangscode.txt")" == 600 ]]
 python3 - "$root/config/toegangscode.txt" "$url" <<'PY'
 import json, pathlib, sys, urllib.request as http
@@ -83,7 +86,7 @@ with tempfile.TemporaryDirectory() as work:
     assert transcode.audio_mode(info, "auto") == "copy"
     target = Path(work) / "copy.mp4"
     transcode.encode(transcode.TS + ["-i", str(aac)], target, "cpu", info=info,
-                     progress=job, speed=1, audio="copy")
+                     progress=job, speed=1, audio="copy", preview=True)
     assert job.wall >= .85
     def sound(path):
         return subprocess.check_output(media.FF + ["-i", str(path), "-map", "0:a:0", "-c:a", "copy",

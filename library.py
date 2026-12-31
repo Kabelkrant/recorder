@@ -366,8 +366,16 @@ def publish_poster(item, thumb):
         update(video, meta)
 
 
+def measure_free():
+    global free_bytes
+    try:
+        free_bytes = shutil.disk_usage(DATA).free
+    except OSError:
+        pass  # Behoud de vorige meting bij een tijdelijk onbereikbaar volume.
+
+
 def finish(item, outputs=None, codec=None, duration=None, *, pipeline=None, original_info=None, proxy_info=None):
-    global _converting, free_bytes
+    global _converting
     with sc.locked(DATA):
         try:
             video, meta = current(item["id"])
@@ -382,7 +390,6 @@ def finish(item, outputs=None, codec=None, duration=None, *, pipeline=None, orig
                 meta.update(proxy="klaar", codec=codec, duration=duration)
                 if pipeline:
                     meta["pipeline"] = pipeline
-                free_bytes = shutil.disk_usage(DATA).free
             else:
                 meta["proxy"] = "fout"
             update(video, meta)

@@ -1,0 +1,113 @@
+"""Playwright + echte FFmpeg-conversie, zonder verbinding met een tuner."""
+from concurrent.futures import ThreadPoolExecutor
+import subprocess
+from threading import Event
+from unittest.mock import patch
+
+from playwright.sync_api import expect, sync_playwright
+
+import browser_test as web
+import library as lib
+import media
+
+
+def wait(page, condition):
+    # Playwrights wait_for_function gebruikt eval, geblokkeerd door onze CSP.
+    page.evaluate("""() => new Promise((resolve,reject)=>{
+        const start = performance.now();
+        function check() {
+            if (""" + condition + """) resolve();
+            else if (performance.now()-start>16000) reject(new Error(document.querySelector('#detail').textContent));
+            else requestAnimationFrame(check);
+        }
+        check();
+    })""")
+
+
+def check(browser, test):
+    page = browser.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("response", lambda r: errors.append(r.status) if "/preview/" in r.url and r.status>=400 else None)
+    page.route("**/*", web.simulate)
+    page.goto(test.address)
+    page.wait_for_selector(".recording.converting")
+    page.click(".open-recording")
+    video = page.locator("video")
+    expect(page.locator("#mp4")).to_be_hidden()
+    expect(page.locator("#ts")).to_be_visible()
+    wait(page, "video.videoWidth===640 && video.currentTime>0.3")
+    assert page.evaluate("video.currentTime<3 && playback.available>=4 && playback.total>15")
+    expect(page.locator("#transport")).to_be_visible()
+    expect(page.locator("#player")).to_contain_text("Beschikbaar tot")
+    assert page.evaluate("parseFloat($('seek').style.getPropertyValue('--available'))<100")
+    for width in (1280,375,320):
+        page.set_viewport_size({"width":width,"height":810})
+        assert page.locator("#player").evaluate("el=>el.scrollWidth<=el.clientWidth")
+        assert page.locator("#seek").bounding_box()["width"] > 80
+    page.click("#togglePlay")
+    expect(video).to_have_js_property("paused",True)
+    page.locator("#seek").press("End")
+    wait(page, "!video.seeking && video.currentTime>2 && video.currentTime<playback.available")
+    page.locator("#seek").press("Home")
+    wait(page, "!video.seeking && video.currentTime<0.2")
+    page.click("#close")
+    expect(page.locator("#player")).to_be_hidden()
+    wait(page, "!video.hasAttribute('src') && playback===null")
+    page.click(".open-recording")
+    wait(page, "video.currentTime>0.2 && !video.paused")
+    # Een tweede kijker houdt de video gepauzeerd tot de MP4 klaar is.
+    paused = browser.new_page()
+    paused.route("**/*", web.simulate)
+    paused.on("pageerror", lambda e: errors.append(str(e)))
+    paused.goto(test.address)
+    paused.click(".open-recording")
+    wait(paused, "video.currentTime>0.2 && !video.paused")
+    paused.click("#togglePlay")
+    paused.locator("#seek").press("End")
+    wait(paused, "video.paused && !video.seeking && video.currentTime>2")
+    return page, paused, errors
+
+
+if __name__ == "__main__":
+    test = web.test = web.ContainerTests()
+    test.setUp()
+    release = Event()
+    try:
+        subprocess.run(media.FF + ["-f","lavfi","-i","testsrc2=size=640x360:rate=25:duration=18",
+                       "-f","lavfi","-i","anullsrc=duration=18","-c:v","mpeg2video","-c:a","aac",
+                       "-f","mpegts",str(test.movie)], check=True)
+        test.mark_managed()
+        lib.index()
+        lib.put("options",{"speed":2})
+        # Laat de browser de gepubliceerde grens inhalen, ook op een snelle CPU.
+        original = media.Progress.report
+        def gate(job, fields):
+            original(job, fields)
+            if job.snapshot().get("available",0)>=4:
+                assert release.wait(25)
+        with sync_playwright() as pw, patch.object(media.Progress,"report",gate), ThreadPoolExecutor(1) as pool:
+            browser = pw.chromium.launch()
+            conversion = pool.submit(media.process_next)
+            try:
+                page, paused, errors = check(browser,test)
+                position = paused.evaluate("video.currentTime")
+                page.locator("#seek").press("End")
+                wait(page, "playback.waiting && video.currentTime>playback.available-0.5")
+                before = page.evaluate("video.currentTime")
+                release.set()
+                wait(page, f"video.currentTime>{before}+0.3")
+                assert conversion.result(timeout=30)
+                wait(page, "video.currentSrc.endsWith('/play') && video.readyState>=2 && !video.paused")
+                assert page.evaluate("video.currentTime") >= before
+                wait(paused, "video.currentSrc.endsWith('/play') && video.readyState>=2 && !video.seeking")
+                assert paused.evaluate("video.paused")
+                assert abs(paused.evaluate("video.currentTime")-position)<0.2
+                expect(page.locator("#mp4")).to_be_visible()
+                expect(page.locator("#transport")).to_be_hidden()
+                assert not errors, errors
+            finally:
+                release.set()
+                browser.close()
+    finally:
+        test.doCleanups()
