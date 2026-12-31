@@ -108,11 +108,18 @@ def videos(root, on_part=None, on_workspace=None):
                 yield path
 
 
-def new(video, recorded):
+def describe(video, recorded):
+    """Reserveer de identiteit al vóór de download, zonder een bestand te maken."""
     return {
-        "version": 1, "id": uuid.uuid4().hex,
+        "id": uuid.uuid4().hex,
         "title": re.sub(r"_\d{8}_\d{4}(?:_\d+)?$", "", video.stem),
-        "recorded": recorded.isoformat(), "locked": False,
+        "recorded": recorded.isoformat(),
+    }
+
+
+def new(video, recorded, description=None):
+    return {
+        "version": 1, **(description or describe(video, recorded)), "locked": False,
         "source": None, "missing": None, "checks": 0,
         "local": {".ts": stamp(video)}, "proxy": "wachtrij", "codec": None, "duration": None,
     }

@@ -44,23 +44,68 @@ function size(n) {
   return (n/scale).toLocaleString("nl-NL",{maximumFractionDigits:2})+" "+unit;
 }
 
-function conversionStatus(job) {
-  $("conversion").hidden=!job;
-  if (!job) return;
-  const item=state.items.find(i=>i.id===job.id);
-  $("converting").textContent=item ? `Proxy maken: ${item.title}` : "Proxy maken";
-  const clock=seconds=>[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60]
-    .map(n=>String(n).padStart(2,"0")).join(":");
-  const stats=[job.route, `${clock(job.elapsed)} verstreken`];
-  if (job.speed) stats.push(job.speed.toLocaleString("nl-NL")+"×");
-  if (job.percent!==null) {
-    stats.push(`${job.percent}%`);
-    $("videoProgress").value=job.percent;
-  } else {
-    if (job.seconds) stats.push(`${clock(job.seconds)} verwerkt`);
-    $("videoProgress").removeAttribute("value");
+function clock(seconds) {
+  const t=Math.ceil(seconds), parts=[Math.floor(t/60)%60,t%60];
+  if (t>=3600) parts.unshift(Math.floor(t/3600));
+  return parts.map((n,i)=>String(n).padStart(i ? 2 : 1,"0")).join(":");
+}
+
+function meter(item, kind, label) {
+  const line=node("div",undefined,"meter "+kind);
+  const bar=node("progress");
+  bar.max=100;
+  bar.setAttribute("aria-label",`${label}: ${item.title}`);
+  line.append(node("strong",label),bar,node("span","", "percent"),node("span","", "stats"));
+  return line;
+}
+
+function updateMeter(kind, job) {
+  const line=document.querySelector(".meter."+kind);
+  if (!line) return;
+  const bar=line.querySelector("progress");
+  if (!job || line.parentElement.dataset.id!==job.id) {
+    bar.removeAttribute("value");
+    line.querySelector(".percent").textContent="";
+    line.querySelector(".stats").textContent="";
+    return;
   }
-  $("videoStats").textContent=stats.join(" · ");
+  const stats=[];
+  let percent, remaining;
+  if (kind==="download") {
+    percent=Math.floor(100*job.received/job.total);
+    stats.push(`${size(job.received)} / ${size(job.total)}`);
+    if (job.speed) {
+      stats.push(size(job.speed)+"/s");
+      remaining=(job.total-job.received)/job.speed;
+    }
+    if (job.received===job.total) stats.push("Controleren…");
+  } else {
+    percent=job.percent;
+    stats.push(job.route,`${clock(job.elapsed)} verstreken`);
+    if (job.speed) stats.push(job.speed.toLocaleString("nl-NL")+"×");
+    if (job.duration && job.speed) remaining=(job.duration-job.seconds)/job.speed;
+    if (!job.duration && job.seconds) stats.push(`${clock(job.seconds)} verwerkt`);
+  }
+  if (remaining>0 && Number.isFinite(remaining)) stats.push(`±\u00a0${clock(remaining)}\u00a0resterend`);
+  if (percent===null) bar.removeAttribute("value");
+  else bar.value=percent;
+  line.querySelector(".percent").textContent=percent===null ? "" : `${percent}%`;
+  line.querySelector(".stats").textContent=stats.join(" · ");
+}
+
+function updateMeters() {
+  updateMeter("download",state.download);
+  updateMeter("conversion",state.conversion);
+}
+
+function summary() {
+  const queued=state.items.filter(i=>i.proxy==="wachtrij").length;
+  const jobs=[];
+  if (state.download) jobs.push("1 download");
+  if (state.items.some(i=>i.proxy==="bezig")) jobs.push("1 conversie");
+  if (queued) jobs.push(`${queued} in wachtrij`);
+  $("jobs").hidden=!jobs.length;
+  $("jobs").textContent=jobs.join(" · ");
 }
 
 function show(item) {
@@ -87,9 +132,15 @@ const recordingDate = new Intl.DateTimeFormat("nl-NL",{day:"2-digit",month:"2-di
 function recordingRow(item) {
   const el = node("li", undefined, "recording");
   el.dataset.id = item.id;
-  const open = node("button", undefined, "open-recording");
-  open.setAttribute("aria-label", "Open " + item.title);
-  open.onclick = () => show(item);
+  const pending = item.proxy==="download";
+  const open = node(pending ? "div" : "button", undefined, "open-recording");
+  if (pending) {
+    open.tabIndex=0;
+    el.classList.add("incoming");
+  } else {
+    open.setAttribute("aria-label", "Open " + item.title);
+    open.onclick = () => show(item);
+  }
 
   const ready = item.proxy === "klaar";
   const thumb = node("span", undefined, "thumbnail");
@@ -102,6 +153,8 @@ function recordingRow(item) {
     image.onerror = () => image.remove();
     if (ready) thumb.innerHTML = '<svg viewBox="0 0 24 24" class="play"><path d="M6 4l13 8-13 8z"/></svg>';
     thumb.prepend(image);
+  } else if (pending) {
+    thumb.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>';
   } else {
     thumb.innerHTML = '<svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 5v14M18 5v14M2 10h4m12 0h4M2 14h4m12 0h4"/></svg>';
   }
@@ -120,8 +173,8 @@ function recordingRow(item) {
   if (ready) {
     const duration = item.duration<60 ? Math.max(1,Math.round(item.duration))+" sec" : Math.ceil(item.duration/60)+" min";
     meta.append(node("span", duration, "duration"));
-  } else {
-    const status = {bezig:"Proxy maken…",wachtrij:"In wachtrij",fout:"Conversie mislukt"};
+  } else if (!pending && item.proxy!=="bezig") {
+    const status = {wachtrij:"In wachtrij",fout:"Conversie mislukt"};
     meta.append(node("span", status[item.proxy], item.proxy==="fout" ? "warning" : ""));
   }
   meta.append(node("span",size(item.size),"file-size"));
@@ -144,6 +197,14 @@ function recordingRow(item) {
     open.append(quality);
   }
 
+  el.append(open);
+  if (!pending) el.append(lockButton(item));
+  if (item.id===state.download?.id) el.append(meter(item,"download","Downloaden"));
+  if (item.proxy==="bezig") el.append(meter(item,"conversion","Proxy maken"));
+  return el;
+}
+
+function lockButton(item) {
   const lock = node("button", undefined, "lock" + (item.locked ? " locked":""));
   lock.title = item.locked ? "Ontgrendelen" : "Vergrendelen";
   lock.setAttribute("aria-label", lock.title+": "+item.title);
@@ -153,8 +214,7 @@ function recordingRow(item) {
     if (item.locked && item.missing && !confirm("Deze opname ontbreekt op de Humax. Na ontgrendelen kan hij bij de volgende controle verdwijnen. Doorgaan?")) return;
     post(`items/${item.id}/${item.locked?"unlock":"lock"}`);
   };
-  el.append(open, lock);
-  return el;
+  return lock;
 }
 
 $("recordings").onkeydown = event => {
@@ -164,32 +224,50 @@ $("recordings").onkeydown = event => {
   const next = event.key==="ArrowUp" ? row.previousElementSibling : row.nextElementSibling;
   if (next) {
     event.preventDefault();
-    next.querySelector(event.target.matches(".lock") ? ".lock" : ".open-recording").focus();
+    const lock=event.target.matches(".lock") && next.querySelector(".lock");
+    (lock || next.querySelector(".open-recording")).focus();
   }
 };
 
 function render() {
   if (!state) return;
   const filters = {all:()=>true, locked:i=>i.locked, missing:i=>i.missing, ready:i=>i.proxy==="klaar",
+    active:i=>i.proxy==="bezig" || i.id===state.download?.id,
     error:i=>i.proxy==="fout", pending:i=>["bezig","wachtrij"].includes(i.proxy)};
   const sorts = {new:(a,b)=>b.recorded.localeCompare(a.recorded),old:(a,b)=>a.recorded.localeCompare(b.recorded),
     title:(a,b)=>a.title.localeCompare(b.title,"nl"),size:(a,b)=>b.size-a.size};
-  const items = state.items.filter(filters[$("filter").value])
+  const library=state.items.slice();
+  const job=state.download;
+  if (job && !library.some(i=>i.id===job.id)) library.push({...job,proxy:"download",managed:true});
+  const items = library.filter(filters[$("filter").value])
     .filter(i=>i.title.toLowerCase().includes($("search").value.toLowerCase().trim())).sort(sorts[$("sort").value]);
   $("count").textContent = items.length;
   const active = document.activeElement;
   const focused = active.closest(".recording");
-  const rows = items.map(recordingRow);
+  const focusIndex = focused ? Array.prototype.indexOf.call($("recordings").children,focused) : -1;
+  // Behoud bestaande miniaturen wanneer een andere opname van status wisselt.
+  const existing = new Map(Array.from($("recordings").children,row=>[row.dataset.id,row]));
+  const rows = items.map(item=>{
+    const key=JSON.stringify([item,item.id===job?.id]);
+    const row=existing.get(item.id);
+    if (row?.recordingKey===key) return row;
+    const fresh=recordingRow(item);
+    fresh.recordingKey=key;
+    return fresh;
+  });
   $("recordings").replaceChildren(...rows);
+  updateMeters();
   if (focused) {
     const row = rows.find(r=>r.dataset.id===focused.dataset.id);
-    row?.querySelector(active.matches(".lock") ? ".lock" : ".open-recording").focus({preventScroll:true});
+    const target=row || rows[Math.min(focusIndex,rows.length-1)];
+    const lock=active.matches(".lock") && target?.querySelector(".lock");
+    (lock || target?.querySelector(".open-recording") || $("filter")).focus({preventScroll:true});
   }
   $("empty").hidden = !!items.length;
-  $("emptyTitle").textContent = state.items.length ? "Geen resultaten" : "Nog geen opnames";
-  $("emptyNote").textContent = state.items.length ? "Pas je zoekopdracht of filter aan." :
+  $("emptyTitle").textContent = library.length ? "Geen resultaten" : "Nog geen opnames";
+  $("emptyNote").textContent = library.length ? "Pas je zoekopdracht of filter aan." :
     state.configured ? "Zet de Humax aan en kies ‘Nu synchroniseren’." : "Stel het Humax-adres en de FTP-pincode in om je eerste opnames op te halen.";
-  $("setup").hidden = !!state.items.length || state.configured;
+  $("setup").hidden = !!library.length || state.configured;
 }
 
 function slot(start="", end="") {
@@ -246,13 +324,17 @@ async function saveChanges(values) {
   return post("options",edits);
 }
 
+let refreshId=0;
 async function refresh() {
+  const requestId=++refreshId;
   try {
     const first = !state;
     const res = await fetch("/api");
     if (res.status===401) { location.replace("/"); return; }
     if (!res.ok) throw new Error();
-    state = await res.json();
+    const data=await res.json();
+    if (requestId!==refreshId) return;
+    state=data;
     const opts = state.options;
     if (first) {
       opts.windows.forEach(w=>slot(...w));
@@ -261,7 +343,7 @@ async function refresh() {
       for (const id of [...generalFields,"bind","port"]) $(id).value=opts[id];
     }
     showSources();
-    conversionStatus(state.conversion);
+    summary();
     $("limit").textContent=opts.minutes;
     $("pin").placeholder=state.pin_set ? "Ingesteld" : "Vier cijfers";
     $("scan").disabled=$("sync").disabled=$("diagnose").disabled=$("videoTest").disabled=!!state.activity;
@@ -280,8 +362,9 @@ async function refresh() {
     $("disk").title="Gemeten bij de laatste download, bibliotheekscan of videoconversie";
     $("report").textContent=state.report ? JSON.stringify(state.report,null,2) : "";
     $("copy").hidden=!state.report;
-    const fingerprint=JSON.stringify([state.items,state.configured]);
+    const fingerprint=JSON.stringify([state.items,state.configured,state.download?.id]);
     if (previous!==fingerprint) { render(); previous=fingerprint; }
+    else updateMeters();
     if (tab==="logs") { events=await (await fetch("/api/events")).json(); logs(); }
   } catch { $("activity").textContent="Geen verbinding met de container"; }
 }
@@ -351,5 +434,31 @@ $("accessForm").onsubmit=async e=>{
   if (access!==$("repeatCode").value) return toast("De nieuwe codes komen niet overeen.");
   await post("access",{current:$("currentCode").value,access});
 };
+// Tussen twee catalogusupdates alleen de twee kleine voortgangsberichten ophalen.
+let ticks=0, polling=false;
+async function poll() {
+  if (polling) return;
+  polling=true;
+  try {
+    if (++ticks>=5) {
+      ticks=0;
+      await refresh();
+    } else if (state && (state.can_stop || !$("jobs").hidden)) {
+      const before=state;
+      const res=await fetch("/api/progress");
+      if (res.status===401) return location.replace("/");
+      if (!res.ok) throw new Error();
+      const jobs=await res.json();
+      if (before!==state) return;
+      if (state.download?.id!==jobs.download?.id || state.conversion?.id!==jobs.conversion?.id) {
+        await refresh();
+      } else {
+        Object.assign(state,jobs);
+        updateMeters();
+      }
+    }
+  } catch { $("activity").textContent="Geen verbinding met de container"; }
+  finally { polling=false; }
+}
 refresh();
-setInterval(refresh,5000);
+setInterval(poll,1000);

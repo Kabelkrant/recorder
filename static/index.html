@@ -21,11 +21,7 @@
   </div>
 </header>
 <main>
-  <div class="status"><span id="activity"></span><span id="disk"></span></div>
-  <div id="conversion" hidden>
-    <div class="line"><strong id="converting"></strong><span id="videoStats"></span></div>
-    <progress id="videoProgress" max="100" aria-label="Voortgang videoconversie"></progress>
-  </div>
+  <div class="status"><span id="activity"></span><span id="jobs" hidden></span><span id="disk"></span></div>
   <section id="library">
     <div class="line"><h1>Opnames <small id="count"></small></h1>
       <button id="scan" title="Lees de lokale opnamemappen opnieuw zonder contact met de Humax">
@@ -37,8 +33,9 @@
       <label class="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="search" placeholder="Zoek een opname…" aria-label="Zoek een opname"></label>
       <select id="filter" aria-label="Filter">
         <option value="all">Alle opnames</option><option value="locked">Vergrendeld</option>
+        <option value="active">In verwerking</option>
         <option value="missing">Van Humax verdwenen</option><option value="ready">Afspeelbaar</option>
-        <option value="pending">Proxy in verwerking</option><option value="error">Conversiefout</option>
+        <option value="pending">Proxy bezig of in wachtrij</option><option value="error">Conversiefout</option>
       </select>
       <select id="sort" aria-label="Sortering">
         <option value="new">Nieuwste eerst</option><option value="old">Oudste eerst</option>

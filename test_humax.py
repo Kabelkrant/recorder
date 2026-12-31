@@ -38,11 +38,39 @@ class Tests(unittest.TestCase):
         self.target = self.root / "2026-12-30/Film.ts"
         self.now = datetime(2026, 12, 31, 1, 1)
 
-    def run_sync(self, first=None, layout="YYYY-MM-DD", on_complete=None):
+    def run_sync(self, first=None, layout="YYYY-MM-DD", on_complete=None, on_progress=None):
         files = self.ftp.files
         with patch.object(h, "connect", return_value=contextlib.nullcontext(self.ftp)):
             return h.sync(None, self.root, files if first is None else first,
-                          files, self.now, h.time.time() + 3600, layout, on_complete=on_complete)
+                          files, self.now, h.time.time() + 3600, layout, on_complete=on_complete,
+                          on_progress=on_progress)
+
+    def test_progress_per_set_and_existing_recording(self):
+        events = []
+        self.ftp.files[self.source.with_suffix(".nts")] = (3, "Dec", "30", "19:44")
+        self.run_sync(on_progress=events.append)
+        first, final, clear = events
+        self.assertEqual((first["received"],first["size"],first["total"]), (0,3,6))
+        self.assertEqual(first["title"], "Film")
+        self.assertEqual(final["received"], 6)
+        self.assertEqual(first["id"], sc.read(self.target)["id"])
+        self.assertIsNone(clear)
+        events.clear()
+        self.run_sync(on_progress=events.append)
+        self.assertEqual(events, [])
+        self.target.with_suffix(".nts").unlink()
+        self.run_sync(on_progress=events.append)
+        self.assertEqual(events[0]["id"], first["id"])
+        self.assertEqual(events[0]["total"], 3)
+
+    def test_progress_throttled(self):
+        events = []
+        description = sc.describe(self.source, self.now)
+        with patch.object(h.time, "monotonic", side_effect=[10,10.2,11,11.1,11.25]):
+            progress = h.DownloadProgress(description, 100, 100, events.append)
+            for _ in range(4):
+                progress.add(25)
+        self.assertEqual([(e["ms"],e["received"]) for e in events], [(0,0),(1000,50),(1250,100)])
 
     def test_notify_only_after_complete_set(self):
         self.ftp.files[self.source.with_suffix(".nts")] = (3, "Dec", "30", "19:44")
@@ -57,7 +85,11 @@ class Tests(unittest.TestCase):
 
     def test_no_notification_after_incomplete_download(self):
         self.ftp.payload = b"ab"
-        self.run_sync(on_complete=lambda *_: self.fail("Onvolledige opname gemeld"))
+        events = []
+        self.run_sync(on_complete=lambda *_: self.fail("Onvolledige opname gemeld"), on_progress=events.append)
+        self.assertEqual(events[0]["received"], 0)
+        self.assertIsNone(events[-1])
+        self.assertFalse(self.target.with_suffix(".json").exists())
 
     def test_date(self):
         date = h.recorded(Path("Voorbeeld_20261230_2044.ts"))

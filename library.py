@@ -15,6 +15,7 @@ DATA = Path(os.environ.get("DATA_DIR", "/data"))
 CONFIG = Path(os.environ.get("CONFIG_DIR", "/config"))
 DEFAULTS = pref.DEFAULTS
 DOWNLOADED = "@recorder:download "
+DOWNLOADING = "@recorder:progress "
 _items = {}
 _converting = None
 _settings = None

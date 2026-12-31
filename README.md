@@ -177,10 +177,12 @@ verschillende Humax-mappen krijgt de volgende opname een volgnummer.
 **Verwijder je een volledige set lokaal terwijl de opname nog op de Humax
 staat, dan downloadt Recorder haar bij de volgende synchronisatie opnieuw.**
 
-Elke volledig overgedragen opname verschijnt al tijdens de synchronisatie
-in de bibliotheek. Terwijl de volgende opname binnenkomt, kan Recorder
-de miniatuur en daarna de 360p-video maken. Er loopt maximaal één download
-en één videoconversie tegelijk.
+Een nieuwe opname verschijnt zodra de download begint. In de opnameregel
+zie je de download in blauw en de conversie naar 360p in mintgroen, met
+snelheid en geschatte resterende tijd zodra die bekend zijn. Kies **In
+verwerking** om alleen actieve opnames te zien. Terwijl de volgende opname
+binnenkomt, kan Recorder voor de vorige al een miniatuur en een proxy maken.
+Er loopt maximaal één download en één videoconversie tegelijk.
 
 Recorder leest de volledige bibliotheek bij het starten en na een synchronisatie.
 Heb je zelf bestanden aangepast? Klik boven de opnames op **Vernieuw** om

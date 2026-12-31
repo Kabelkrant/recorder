@@ -268,8 +268,8 @@ Recorder en controleer de rechten na het opslaan nogmaals.
 3. Kies **Nu synchroniseren** en volg **Logboek**. Deze opdracht loopt
    standaard maximaal één uur vanaf het starten (`MANUAL_SYNC_MINUTES`), ook buiten de planning. Na de twee
    inventarisaties (90 seconden ertussen) worden de nieuwste opnames eerst
-   gekopieerd. Zodra een opname en de bijbehorende Humax-bestanden binnen
-   zijn, verschijnt de opname in de bibliotheek. Na afloop controleert
+   gekopieerd. Tijdens de download zie je al een regel voor de nieuwe opname.
+   Na controle van de overdracht kun je de opname openen. Na afloop controleert
    Recorder de hele bibliotheek, ook bij een onderbroken synchronisatie.
 4. Terwijl de volgende opname wordt gedownload, kan Recorder al een miniatuur
    maken en daarna de 360p-video converteren. De videowachtrij verwerkt één
@@ -295,17 +295,31 @@ Recorder en controleer de rechten na het opslaan nogmaals.
    als je de container wilt herstarten. Een onderbroken proxy wordt bij
    opstarten opnieuw ingepland en begint vanaf het begin.
 
-### Voortgang van een conversie
+### Voortgang per opname
 
-Boven de opnames zie je de actieve videoverwerking, de verstreken tijd en
-de snelheid zodra FFmpeg die doorgeeft. `2×` betekent twee seconden video
+Boven de lijst staan de aantallen actieve downloads, conversies en wachtende
+opnames, plus de laatst gemeten vrije ruimte. Kies **In verwerking** om alleen
+actieve downloads en conversies te zien. Met **Proxy bezig of in wachtrij**
+zie je ook welke opnames nog op een proxy wachten.
+
+**Downloaden** (blauw) toont hoeveel van de benodigde bestanden voor die
+opname is ontvangen, in bytes en als percentage. Ook Humax-bijbestanden
+tellen mee. De gemiddelde snelheid bepaalt de geschatte resterende tijd.
+Bij 100% kan de controle van de bestanden nog bezig zijn. Een afgebroken
+download verdwijnt uit de lijst; eerder opgeslagen bestanden blijven behouden.
+
+**Proxy maken** (mintgroen) toont de gebruikte videomethode, de verstreken
+tijd en de snelheid zodra FFmpeg die doorgeeft. `2×` betekent twee seconden video
 per seconde verwerkingstijd. Het percentage is een schatting op basis van
-de speelduur van de bron. Als die ontbreekt zie je de verwerkte speeltijd.
+de speelduur van de bron. Als die ontbreekt zie je de verwerkte speeltijd
+en kan Recorder geen resterende tijd schatten.
 Bij een nieuwe poging begint het percentage opnieuw en blijft de verstreken
 tijd doorlopen. In het logboek staan de pogingen, de succesvolle methode,
 de tijd vanaf de start van de miniatuur tot de controle van de MP4 en de
 gemiddelde snelheid over die periode.
-Voortgang blijft in het geheugen en wordt niet periodiek op schijf gezet.
+De webinterface vraagt tijdens het verwerken elke seconde de voortgang
+op uit het geheugen. Daarvoor leest Recorder geen opnamebestanden en
+schrijft het geen voortgang naar schijf.
 
 ### Synchronisatie stoppen
 

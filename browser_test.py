@@ -1,4 +1,5 @@
 """Optionele ontwikkeltest: Playwright met Chromium. Geen verbinding met echte hosts."""
+import json
 from playwright.sync_api import sync_playwright
 from test_container import ContainerTests
 import library as lib
@@ -61,14 +62,38 @@ if __name__ == "__main__":
             assert "Proxy maken" in rows.last.inner_text()
             assert rows.last.locator(".play, .quality").count() == 0
             assert rows.first.locator(".play").count() == 1
-            assert page.locator("#videoProgress").evaluate("p=>p.value") == 42
-            assert "Intel Quick Sync" in page.locator("#videoStats").inner_text()
-            assert "2,5×" in page.locator("#videoStats").inner_text()
+            conversion = page.locator(".meter.conversion")
+            assert conversion.locator("progress").evaluate("p=>p.value") == 42
+            assert "Intel Quick Sync" in conversion.inner_text()
+            assert "2,5×" in conversion.inner_text() and "0:24 resterend" in conversion.inner_text().replace("\xa0"," ")
+            rows.first.locator("img").evaluate("img=>window.posterBefore=img")
             server.activity = "Geplande synchronisatie"
+            job = {"id":"a"*32, "title":"Nieuw <programma>", "recorded":"2026-12-31T12:00:00",
+                   "size":3000000000, "total":3000000000, "received":750000000, "ms":75000}
+            server.worker_line(lib.DOWNLOADING + json.dumps(job))
             page.evaluate("refresh()")
+            assert rows.count() == 3 and "1 download · 1 conversie" in page.inner_text("#jobs")
+            assert page.evaluate("posterBefore.isConnected")
+            page.select_option("#filter", "active")
+            assert rows.count() == 2 and rows.first.locator("button, .play").count() == 0
+            assert "Nieuw <programma>" in rows.first.inner_text()
+            download = rows.first.locator(".meter.download")
+            assert "25%" in download.inner_text() and "750 MB / 3 GB" in download.inner_text()
+            assert "10 MB/s" in download.inner_text() and "3:45 resterend" in download.inner_text().replace("\xa0"," ")
+            rows.last.locator(".lock").focus()
+            page.keyboard.press("ArrowUp")
+            page.keyboard.press("Enter")
+            assert not page.locator("dialog").is_visible()
+            page.evaluate("window.beforeUpdate=document.activeElement")
+            with page.expect_response("**/api/progress"):
+                media._progress.report({"out_time_us":"48000000", "speed":"2x"})
+                server.worker_line(lib.DOWNLOADING + json.dumps({**job,"received":1500000000,"ms":150000}))
+            page.wait_for_function("document.querySelector('.download progress').value===50")
+            assert conversion.locator("progress").evaluate("p=>p.value") == 48
+            assert page.evaluate("beforeUpdate===document.activeElement && beforeUpdate.parentNode.classList.contains('incoming')")
             stop = page.get_by_role("button", name="Synchronisatie stoppen")
             assert stop.is_visible() and not page.locator("#sync").is_visible()
-            for width in (1280, 375):
+            for width in (1280, 1001, 768, 375, 320):
                 page.set_viewport_size({"width":width,"height":810})
                 first, second = rows.first.bounding_box(), rows.last.bounding_box()
                 thumb = rows.first.locator(".thumbnail").bounding_box()
@@ -76,6 +101,16 @@ if __name__ == "__main__":
                 assert first["y"] + first["height"] <= second["y"] + 1
                 assert thumb["width"] <= 112 and thumb["x"] + thumb["width"] < title["x"]
                 assert page.evaluate("document.body.scrollWidth") <= width
+                assert page.locator(".meter").evaluate_all(
+                    "ms=>ms.every(m=>m.scrollWidth<=m.clientWidth && m.querySelector('progress').offsetWidth>60)")
+            page.set_viewport_size({"width":375,"height":810})
+            # Bij het aanvullen van bijbestanden hoort de download bij de bestaande regel.
+            server.worker_line(lib.DOWNLOADING + json.dumps({**job,"id":converting["id"]}))
+            page.evaluate("refresh()")
+            assert rows.count()==1 and rows.first.locator("progress").count()==2
+            server.worker_line(lib.DOWNLOADING + json.dumps(job))
+            page.evaluate("refresh()")
+            assert rows.count()==2
             page.once("dialog", lambda dialog: dialog.dismiss())
             stop.click()
             assert server.activity == "Geplande synchronisatie"
@@ -85,9 +120,15 @@ if __name__ == "__main__":
             assert stopped.value.status == 202
             page.wait_for_selector("#stop:disabled")
             server.activity = None
-            media._progress = None
+            server.worker_line(lib.DOWNLOADING + "null")
             page.evaluate("refresh()")
-            assert page.locator("#conversion").is_hidden()
+            assert rows.count()==1 and conversion.is_visible() and not download.count()
+            media._progress = None
+            lib.finish(converting)
+            page.evaluate("refresh()")
+            assert not rows.count() and page.locator("#jobs").is_hidden()
+            page.select_option("#filter", "all")
+            assert rows.count()==2 and "Conversie mislukt" in rows.last.inner_text()
             assert page.locator("#sync").is_enabled() and page.locator("#stop").is_hidden()
             page.set_viewport_size({"width":1280,"height":810})
             rows.first.locator(".lock").click()

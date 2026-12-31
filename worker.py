@@ -22,6 +22,10 @@ def notify(path, number):
     print(lib.DOWNLOADED + json.dumps([str(path), number]), flush=True)
 
 
+def progress(status):
+    print(lib.DOWNLOADING + json.dumps(status), flush=True)
+
+
 def run(end):
     config = lib.endpoint()
     signal.signal(signal.SIGALRM, humax.stop)
@@ -46,7 +50,7 @@ def run(end):
             second = humax.scan(ftp)
         lib.observe(first, second)
         result = humax.sync(config, lib.DATA, first, second, now, end, lib.options()["layout"],
-                            on_complete=notify)
+                            on_complete=notify, on_progress=progress)
         if not result and first == second and second:
             # Laat een al gestarte lokale opruiming altijd afmaken.
             signal.setitimer(signal.ITIMER_REAL, 0)

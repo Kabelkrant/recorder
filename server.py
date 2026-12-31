@@ -4,6 +4,7 @@ from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import signal
 import socket
@@ -32,6 +33,7 @@ video_wakeup = threading.Event()
 activity = None
 sync_guard = threading.Lock()
 sync_process = None
+download = None
 SYNC_TASKS = ("Handmatige synchronisatie", "Geplande synchronisatie")
 STOPPING = "Synchronisatie stoppen"
 
@@ -109,6 +111,22 @@ def home():
     return app.send_static_file("index.html" if session.get("authenticated") else "login.html")
 
 
+def download_status():
+    current = download
+    if not current:
+        return None
+    job, received_at = current
+    # Gebruik het tijdstip van het laatste blok; bij stilstand daalt het gemiddelde.
+    elapsed = job["ms"] / 1000 + max(0, time.monotonic() - received_at - 1)
+    speed = round(job["received"] / elapsed) if elapsed >= 1 and job["received"] else None
+    return {**job, "speed": speed}
+
+
+@app.get("/api/progress")
+def progress():
+    return jsonify(download=download_status(), conversion=media.progress())
+
+
 @app.get("/api")
 def overview():
     items = lib.overview()
@@ -126,7 +144,8 @@ def overview():
                    options=opts, sources=sources, locked=pref.LOCKS, pin_set=pin_set,
                    restart=running != pref.listener(opts),
                    report=lib.get("diagnose"), qsv=media.qsv_available(),
-                   video_test=lib.get("video_test"), conversion=media.progress(), free=lib.free_bytes)
+                   video_test=lib.get("video_test"), conversion=media.progress(),
+                   download=download_status(), free=lib.free_bytes)
 
 
 @app.get("/api/events")
@@ -260,7 +279,28 @@ def stream(number, kind):
         abort(404)
 
 
+def read_progress(line):
+    job = json.loads(line[len(lib.DOWNLOADING):])
+    if job is None:
+        return None
+    if (not isinstance(job, dict) or set(job) != {"id", "title", "recorded", "size", "total", "received", "ms"}
+            or not isinstance(job["title"], str) or not re.fullmatch("[0-9a-f]{32}", job["id"])
+            or not all(type(job[key]) is int and 0 <= job[key] < 2**53
+                       for key in ("size", "received", "total", "ms"))
+            or not job["total"] or job["received"] > job["total"]):
+        raise ValueError("Ongeldige downloadvoortgang")
+    datetime.fromisoformat(job["recorded"])
+    return job, time.monotonic()
+
+
 def worker_line(line):
+    global download
+    if line.startswith(lib.DOWNLOADING):
+        try:
+            download = read_progress(line)
+        except (ValueError, TypeError, RecursionError):
+            download = None
+        return
     if not line.startswith(lib.DOWNLOADED):
         lib.log(line.strip())
         return
@@ -272,12 +312,14 @@ def worker_line(line):
     except (OSError, ValueError, RuntimeError):
         lib.log("Opname bij de eindscan opnieuw controleren.", "Systeem")
         return
+    finally:
+        download = None
     video_wakeup.set()
     lib.log(f"Opname gedownload: {message[0]}")
 
 
 def execute(kind, end):
-    global activity, sync_process
+    global activity, sync_process, download
     try:
         if kind == "Bibliotheek scannen":
             count = lib.index()
@@ -302,6 +344,7 @@ def execute(kind, end):
                     worker_line(line)
         with sync_guard:
             sync_process = None
+            download = None
             stopped = activity == STOPPING and (proc is None or proc.returncode in (2, -signal.SIGTERM))
             activity = "Synchronisatie afronden"
         lib.index()
@@ -315,6 +358,7 @@ def execute(kind, end):
     finally:
         with sync_guard:
             sync_process = None
+            download = None
             activity = None
         busy.release()
 

@@ -1,5 +1,6 @@
 from datetime import datetime
 import errno
+import json
 from pathlib import Path
 import shutil
 import re
@@ -416,20 +417,47 @@ class ContainerTests(unittest.TestCase):
                 self.assertTrue(data["configured"])
                 self.assertGreater(data["free"], 0)
                 self.assertEqual(self.get("/api/events").json[0]["message"], "In rust")
+                self.assertEqual(self.get("/api/progress").json, {"download":None, "conversion":None})
             for call in (scan, lock, load, usage, check):
                 call.assert_not_called()
+
+    def test_progress_from_memory(self):
+        job = {"id":"a"*32,"title":"Test","recorded":"2026-12-30T12:00:00",
+               "size":50000000,"total":50000000,"ms":2000,"received":20000000}
+        conversion = media.Progress(self.number, 100)
+        conversion.report({"out_time_us":"20000000","speed":"2x"})
+        with patch.object(server, "download", None), patch.object(media, "_progress", conversion), \
+             patch.object(lib, "overview") as overview, patch.object(lib, "log") as log, \
+             patch.object(sc, "read") as read, patch.object(sc, "save") as save, \
+             patch.object(shutil, "disk_usage") as usage:
+            server.worker_line(lib.DOWNLOADING + json.dumps(job))
+            for _ in range(3):
+                data = self.get("/api/progress").json
+                self.assertEqual(data["download"]["speed"], 10000000)
+                self.assertEqual(data["conversion"]["duration"], 100)
+                self.assertEqual(data["conversion"]["percent"], 20)
+            for line in ("null", "{}", "bad", json.dumps({**job,"total":1}), json.dumps({**job,"id":5})):
+                server.worker_line(lib.DOWNLOADING + line)
+                self.assertIsNone(self.get("/api/progress").json["download"])
+            for call in (overview, log, read, save, usage):
+                call.assert_not_called()
+        self.post("logout")
+        self.assertEqual(self.get("/api/progress").status_code, 401)
 
     def test_scan_after_sync(self):
         for kind, code in (("Geplande synchronisatie", 0), ("Handmatige synchronisatie", 1)):
             with self.subTest(kind=kind), patch.object(subprocess, "Popen") as process, \
                  patch.object(lib, "index", wraps=lib.index) as scan:
                 proc = process.return_value
-                proc.stdout = []
+                proc.stdout = [lib.DOWNLOADING + json.dumps({
+                    "id":"a"*32,"title":"Test","recorded":"2026-12-30T12:00:00",
+                    "size":500,"total":500,"ms":0,"received":0})]
                 proc.returncode = code
                 self.assertTrue(server.busy.acquire(False))
                 server.execute(kind, server.time.time()+60)
                 scan.assert_called_once_with()
                 self.assertFalse(server.busy.locked())
+                self.assertIsNone(self.get("/api/progress").json["download"])
 
     def test_stop_requires_login_and_running_sync(self):
         self.assertEqual(self.post("stop").status_code, 409)
@@ -850,10 +878,14 @@ runpy.run_module('worker', run_name='__main__')
              patch.object(worker, "print", create=True, side_effect=lambda line, **kw: server.worker_line(line)), \
              ThreadPoolExecutor(max_workers=1) as pool:
             sync = pool.submit(humax.sync, None, lib.DATA, ftp.files, ftp.files, datetime.now(),
-                               humax.time.time()+120, on_complete=worker.notify)
+                               humax.time.time()+120, on_complete=worker.notify, on_progress=worker.progress)
             try:
                 self.assertTrue(downloading.wait(5))
                 self.assertTrue(server.video_wakeup.is_set())
+                second = self.get().json["download"]
+                self.assertEqual(second["title"], "Tweede")
+                self.assertEqual(second["total"], len(ftp.payload))
+                self.assertEqual(self.get(f"/media/{second['id']}/original").status_code, 404)
                 first, existing = self.get().json["items"]
                 self.assertEqual((first["title"], first["proxy"]), ("Eerste", "wachtrij"))
                 self.assertEqual(existing["id"], self.number)
@@ -868,6 +900,8 @@ runpy.run_module('worker', run_name='__main__')
             finally:
                 resume.set()
             self.assertEqual(sync.result(), 0)
+        self.assertIsNone(self.get("/api/progress").json["download"])
+        self.assertEqual(second["id"], lib.overview()[1]["id"])
         self.assertEqual([(i["title"], i["proxy"]) for i in lib.overview()[:2]],
                          [("Eerste", "klaar"), ("Tweede", "wachtrij")])
 

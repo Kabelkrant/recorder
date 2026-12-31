@@ -221,7 +221,25 @@ def finish_write():
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
-def download(ftp, path, expected, target, commit=None):
+class DownloadProgress:
+    """Tel ontvangen bytes van de hele set, inclusief ontbrekende bijbestanden."""
+    def __init__(self, description, size, total, send):
+        self.details = {k: description[k] for k in ("id", "title", "recorded")}
+        self.details.update(size=size, total=total)
+        self.send = send
+        self.received = 0
+        self.started = self.last = time.monotonic()
+        send({**self.details, "received": 0, "ms": 0})
+
+    def add(self, count):
+        self.received += count
+        now = time.monotonic()
+        if now - self.last >= 1 or self.received == self.details["total"]:
+            self.last = now
+            self.send({**self.details, "received": self.received, "ms": int((now-self.started)*1000)})
+
+
+def download(ftp, path, expected, target, commit=None, progress=None):
     size = expected[path][0]
     target.parent.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(target.parent).free < size + 256 * 1024**2:
@@ -235,6 +253,8 @@ def download(ftp, path, expected, target, commit=None):
                 if stream.tell() + len(data) > size:
                     raise Changed()
                 stream.write(data)
+                if progress:
+                    progress.add(len(data))
 
             response = ftp.retrbinary("RETR " + path.name, receive, 262144)
             if not response.startswith("226") or stream.tell() != size:
@@ -273,7 +293,7 @@ def destination(dest, known, source, day, layout):
     return None
 
 
-def publish(dest, movie, video, path, expected, temp, stamp, identity, date):
+def publish(dest, movie, video, path, expected, temp, stamp, identity, date, description=None):
     ext = path.suffix.lower()
     with sc.locked(dest), finish_write():
         target = sc.safe(dest, movie if ext == ".ts" else movie.with_suffix(ext))
@@ -285,7 +305,7 @@ def publish(dest, movie, video, path, expected, temp, stamp, identity, date):
             raise Changed()
         temp.replace(target)
         if not meta:
-            meta = sc.new(movie, date)
+            meta = sc.new(movie, date, description)
             meta["source"] = {"path": str(video), "files": {}}
         meta["source"]["files"][ext] = list(expected[path])
         meta["source"]["synced"] = datetime.now().isoformat(timespec="seconds")
@@ -297,7 +317,7 @@ def publish(dest, movie, video, path, expected, temp, stamp, identity, date):
         return meta["id"]
 
 
-def sync(config, dest, first, second, now, end, layout="YYYY-MM-DD", *, on_complete=None):
+def sync(config, dest, first, second, now, end, layout="YYYY-MM-DD", *, on_complete=None, on_progress=None):
     known = sc.managed(dest)
     videos = [p for p in second if p.suffix.lower() == ".ts"]
     speed = None
@@ -346,20 +366,26 @@ def sync(config, dest, first, second, now, end, layout="YYYY-MM-DD", *, on_compl
             pending.append((path, target, stamp))
         if not pending:
             continue
-        if speed and sum(expected[p][0] for p, _, _ in pending) / speed * 1.1 > end - time.time():
+        total = sum(expected[p][0] for p, _, _ in pending)
+        if speed and total / speed * 1.1 > end - time.time():
             print("Te weinig tijd, volgende nacht opnieuw:", video)
             delayed += 1
             continue
+        description = None if meta else sc.describe(movie, date)
+        progress = None
         try:
             with connect(config) as ftp:
                 enter(ftp, video.parent)
+                if on_progress and total:
+                    progress = DownloadProgress(meta or description, second[video][0], total, on_progress)
                 for path, target, stamp in pending:
                     def commit(temp):
                         nonlocal identity
-                        identity = publish(dest, movie, video, path, expected, temp, stamp, identity, date)
+                        identity = publish(dest, movie, video, path, expected, temp, stamp, identity, date,
+                                           description)
 
                     print("Kopieer:", target, flush=True)
-                    rate = download(ftp, path, expected, target, commit)
+                    rate = download(ftp, path, expected, target, commit, progress)
                     if path == video:
                         speed = rate
                         print("Snelheid: %.2f MB/s" % (rate / 1e6))
@@ -373,6 +399,9 @@ def sync(config, dest, first, second, now, end, layout="YYYY-MM-DD", *, on_compl
         except (ftplib.error_perm, ftplib.error_temp) as error:
             print("FTP-fout", str(error)[:3], video)
             failures += 1
+        finally:
+            if progress:
+                on_progress(None)
     print(f"Bestanden: {copied} gekopieerd, {skipped} al aanwezig. "
           f"Opnames: {delayed} uitgesteld, {failures} fouten.")
     return int(bool(failures))

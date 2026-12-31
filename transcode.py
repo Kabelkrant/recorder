@@ -98,7 +98,7 @@ class Progress:
                       "speed": round(speed, 2) if math.isfinite(speed) and speed > 0 else None}
 
     def snapshot(self):
-        return {**self.state, "elapsed": int(time.monotonic() - self.started)}
+        return {**self.state, "duration": self.duration, "elapsed": int(time.monotonic() - self.started)}
 
 
 def run_video(args, progress):
@@ -127,7 +127,7 @@ def run_video(args, progress):
 
 def encode(inputs, target, route, *, info=None, progress=None):
     device, filters, encoder = video_args(route, info or {})
-    stats = ["-nostats", "-stats_period", "2", "-progress", "pipe:1"] if progress else []
+    stats = ["-nostats", "-stats_period", "1", "-progress", "pipe:1"] if progress else []
     args = FF + stats + device + inputs + [
         "-map", "0:v:0", "-map", "0:a:0?", "-vf", filters, *encoder,
         "-c:a", "aac", "-b:a", "96k", "-ac", "2", "-movflags", "+faststart", str(target)]

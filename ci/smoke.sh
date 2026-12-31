@@ -29,6 +29,7 @@ curl -fsS --retry 20 --retry-all-errors --retry-delay 1 --retry-max-time 30 \
 grep -q 'Inloggen' "$root/login.html"
 echo "Controleer authenticatie en bestandsrechten ($mode)"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api")" == 401 ]]
+[[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api/progress")" == 401 ]]
 [[ "$(stat -c '%a' "$root/config/toegangscode.txt")" == 600 ]]
 python3 - "$root/config/toegangscode.txt" "$url" <<'PY'
 import json, pathlib, sys, urllib.request as http
@@ -39,6 +40,7 @@ body = json.dumps({"code": pathlib.Path(sys.argv[1]).read_text()}).encode()
 headers = {"Origin": url, "Content-Type": "application/json", "X-Humax": "1"}
 assert client.open(http.Request(url + "/api/login", body, headers)).status == 204
 assert json.load(client.open(url + "/api"))["options"]["encoder"] == "cpu"
+assert json.load(client.open(url + "/api/progress")) == {"download": None, "conversion": None}
 PY
 [[ "$(stat -c '%u' "$root/config/settings.json")" == "$(id -u)" ]]
 [[ ! -e "$root/config/humax.sqlite" ]]
