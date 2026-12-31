@@ -24,7 +24,7 @@ maakt automatisch een 540p-versie voor de browser.
 - Informatie per opname: Humax-programmagids, technische gegevens van het
   origineel en van de proxy.
 - H.264 op 540p met AAC, miniaturen, voortgang en optionele Intel-videoversnelling.
-- Al tijdens de download [kijken en doorspoelen](INSTALLATIE.md#afspelen-tijdens-de-conversie)
+- Al tijdens het opnemen [kijken en doorspoelen](INSTALLATIE.md#afspelen-tijdens-het-opnemen)
   tot het laatste complete fragment.
 - Originele `.ts` voor VLC en de kleinere `.mp4` afzonderlijk downloaden.
 - Logboek en ingebouwde diagnose voor FTP, opslag en video-encoding.
@@ -193,8 +193,10 @@ verschillende Humax-mappen krijgt de volgende opname een volgnummer.
 staat, dan kan Recorder haar na ‘Vernieuw’ en de stabiliteitscontrole opnieuw downloaden.**
 
 Een nieuwe opname verschijnt bij de eerste FTP-meting. **Wordt opgenomen**
-betekent dat het bestand groeit. Na minstens twee gelijke metingen over
-minimaal 90 seconden begint de download. In de opnameregel
+betekent dat het bestand groeit. Bij automatische synchronisatie kan Recorder
+één nieuwe, groeiende opname met Humax-metadata alvast downloaden. De video
+blijft voorlopig tot de eindcontrole. Stabiele opnames krijgen voorrang bij
+het kiezen van de volgende download. In de opnameregel
 zie je de download in blauw en de conversie naar 540p in mintgroen, met
 snelheid en geschatte resterende tijd zodra die bekend zijn. Kies **In
 verwerking** om alleen actieve opnames te zien. Als de encoder vrij is, maakt
@@ -267,6 +269,7 @@ of de standaard. Een gewone herstart leest geen gewijzigd Compose-bestand.
 | `SYNC_INTERVAL_MINUTES` | `3` | Minuten tussen automatische FTP-controles, 1–1440. |
 | `FTP_CONNECT_TIMEOUT` | `5` | Seconden voor de eerste FTP-verbinding, 1–60. Daarna geldt 20 seconden per netwerkoperatie. |
 | `STABLE_CHECKS` | `2` | Aantal opeenvolgende gelijke metingen, 2–10. De eerste en de laatste liggen minstens 90 seconden uit elkaar. |
+| `GROWING_DOWNLOADS` | `true` | Downloaden tijdens opnemen bij automatische synchronisatie. Met `false` begint elke download pas na de stabiliteitscontrole. |
 | `FOLDER_LAYOUT` | `YYYY-MM-DD` | [Mapstructuur voor nieuwe downloads](#mapstructuur-en-bijbestanden): `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY-MM`, `flat` of `legacy`. |
 | `AUTO_DELETE` | `false` | `true` of `false`. Verwijder lokale, onvergrendelde opnames nadat de bron lang genoeg ontbreekt en twee controles dat bevestigen. |
 | `RETENTION_DAYS` | `7` | Bewaartermijn na de eerste bevestigde afwezigheid, 1–3650 dagen van 24 uur. |

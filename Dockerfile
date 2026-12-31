@@ -20,6 +20,6 @@ RUN set -eu; \
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY humax.py hmt.py library.py media.py transcode.py preview.py exports.py incoming.py monitor.py remnants.py server.py worker.py start.py preferences.py sidecar.py legacy.py ./
+COPY humax.py hmt.py library.py media.py transcode.py preview.py exports.py incoming.py growing.py monitor.py remnants.py server.py worker.py start.py preferences.py sidecar.py legacy.py ./
 COPY static ./static
 CMD ["python", "start.py"]

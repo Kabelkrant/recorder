@@ -72,7 +72,11 @@ function updateMeter(kind, job) {
   }
   const stats=[];
   let percent, remaining;
-  if (kind==="download") {
+  if (kind==="download" && job.phase) {
+    percent=null;
+    stats.push(job.phase==="checking" ? "Eindcontrole" : "Wordt opgenomen",`${size(job.received)} ontvangen`);
+    if (job.phase==="recording" && job.speed) stats.push(size(job.speed)+"/s");
+  } else if (kind==="download") {
     percent=Math.floor(100*job.received/job.total);
     stats.push(`${size(job.received)} / ${size(job.total)}`);
     if (job.speed) {
@@ -203,7 +207,8 @@ function recordingRow(item) {
     meta.append(node("span", status[item.proxy], item.proxy==="fout" ? "warning" : ""));
   }
   if (item.remote) {
-    const labels={measuring:"Stabiliteit controleren",growing:"Wordt opgenomen",queued:"Wacht op download"};
+    const labels={measuring:"Stabiliteit controleren",growing:"Wordt opgenomen",
+      deferred:"Wacht op stabiele opname",queued:"Wacht op download"};
     meta.append(node("span",labels[item.remote],item.remote));
   }
   if (item.missing) {
@@ -383,7 +388,7 @@ function showSources() {
   $("managed").hidden=!Object.keys(state.locked).length;
   $("videoOptions").querySelector("button").disabled=videoFields.every(k=>state.locked[k]);
   $("listener").querySelector("button").disabled=!!(state.locked.bind && state.locked.port);
-  $("options").querySelector(".accent").disabled=[...generalFields,"pin","cleanup","automatic"].every(k=>state.locked[k]);
+  $("options").querySelector(".accent").disabled=[...generalFields,"pin","cleanup","automatic","growing"].every(k=>state.locked[k]);
   $("restart").hidden=!state.restart;
   $("restart").textContent="Herstart de container om het nieuwe luisteradres of de HTTP-poort toe te passen.";
 }
@@ -437,6 +442,7 @@ async function refresh() {
     const opts = state.options;
     if (first) {
       $("automatic").checked=opts.automatic;
+      $("growing").checked=opts.growing;
       $("cleanup").checked=opts.cleanup;
       for (const id of videoFields) $(id).value=opts[id];
       for (const id of [...generalFields,"bind","port"]) $(id).value=opts[id];
@@ -575,7 +581,7 @@ $("options").onsubmit=async e=>{
   const days=Number($("days").value);
   if (cleanup && (!state.options.cleanup || days<state.options.days)
     && !confirm(`Opnames die minstens ${days} dag(en) ontbreken kunnen bij de volgende controle definitief worden gewist. Doorgaan?`)) return;
-  const edits={automatic:$("automatic").checked,cleanup,days,host:$("host").value.trim(),ftpPort:Number($("ftpPort").value),
+  const edits={automatic:$("automatic").checked,growing:$("growing").checked,cleanup,days,host:$("host").value.trim(),ftpPort:Number($("ftpPort").value),
     interval:Number($("interval").value),connectTimeout:Number($("connectTimeout").value),
     stableChecks:Number($("stableChecks").value),timezone:$("timezone").value.trim(),layout:$("layout").value};
   if ($("pin").value) edits.pin=$("pin").value;

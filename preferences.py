@@ -14,6 +14,7 @@ NAMES = {
     "bind": "WEB_BIND", "port": "WEB_PORT", "access": "WEB_ACCESS_CODE",
     "timezone": "TZ", "automatic": "AUTO_SYNC", "interval": "SYNC_INTERVAL_MINUTES",
     "connectTimeout": "FTP_CONNECT_TIMEOUT", "stableChecks": "STABLE_CHECKS",
+    "growing": "GROWING_DOWNLOADS",
     "cleanup": "AUTO_DELETE", "days": "RETENTION_DAYS", "encoder": "QUICK_SYNC",
     "speed": "PROXY_SPEED", "audio": "PROXY_AUDIO", "intel": "INTEL_PREFERENCE",
 }
@@ -23,7 +24,7 @@ DEFAULTS = {
     "timezone": "Europe/Amsterdam", "automatic": True, "interval": 3,
     "connectTimeout": 5, "stableChecks": 2, "cleanup": False, "days": 7, "encoder": "cpu",
     "speed": 0, "audio": "auto", "intel": "qsv",
-    "layout": "YYYY-MM-DD",
+    "layout": "YYYY-MM-DD", "growing": True,
 }
 RANGES = {"ftpPort": (1, 65535), "port": (1024, 65535), "days": (1, 3650),
           "interval": (1, 1440), "connectTimeout": (1, 60), "stableChecks": (2, 10)}
@@ -36,7 +37,7 @@ def validate(key, value):
         if type(value) is not int or not low <= value <= high:
             raise ValueError(f"{NAMES[key]}: kies een geheel getal van {low} t/m {high}.")
         return
-    if key in ("cleanup", "automatic") and type(value) is bool:
+    if key in ("cleanup", "automatic", "growing") and type(value) is bool:
         return
     if key == "speed" and type(value) is int and value in (0, 1, 2, 4):
         return
@@ -97,7 +98,7 @@ def environment(env):
             if value.lower() not in modes:
                 raise ValueError(f"{name}: gebruik true, false of required.")
             value = modes[value.lower()]
-        if key in ("cleanup", "automatic"):
+        if key in ("cleanup", "automatic", "growing"):
             if value.lower() not in ("true", "false"):
                 raise ValueError(f"{name}: gebruik true of false.")
             value = value.lower() == "true"

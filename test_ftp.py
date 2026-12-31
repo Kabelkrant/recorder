@@ -15,7 +15,7 @@ import preferences
 LINE = b"-rw-r--r-- 1 root root 4 Jan 01 10:00 Test.ts\r\n"
 
 
-def peer(listener, send_video=None):
+def peer(listener, send_video=None, *, extra=None):
     """Simuleer alleen LIST en RETR. Verbind uitsluitend met ons eigen testadres."""
     destination = listener.getsockname()[0]
     ports = []
@@ -41,7 +41,7 @@ def peer(listener, send_video=None):
                 if ".".join(ip) != destination or port not in humax.DATA_PORTS:
                     raise AssertionError("Onjuist adres of poort in PORT")
                 ports.append(port)
-            elif cmd in ("LIST", "RETR Test.ts"):
+            elif cmd in ("LIST", "RETR Test.ts") or (extra and cmd in extra):
                 connection.sendall(b"150 Opening data connection\r\n")
                 # Op loopback kan de kernel ook een van de vier datapoorten
                 # als bronpoort kiezen. Houd die na sluiten niet bezet.
@@ -50,7 +50,9 @@ def peer(listener, send_video=None):
                     data.settimeout(5)
                     data.bind((destination, 0))
                     data.connect((destination, ports[-1]))
-                    if cmd == "RETR Test.ts" and send_video:
+                    if extra and cmd in extra:
+                        data.sendall(extra[cmd]())
+                    elif cmd == "RETR Test.ts" and send_video:
                         send_video(data)
                     else:
                         data.sendall(LINE if cmd == "LIST" else b"test")

@@ -83,10 +83,12 @@
         <article>
           <h2>Synchronisatie</h2>
           <label class="check"><input type="checkbox" id="automatic"> Automatisch controleren <small data-source="automatic"></small></label>
+          <label class="check"><input type="checkbox" id="growing"> Downloaden tijdens opnemen <small data-source="growing"></small></label>
+          <p>Bij automatische controle kan Recorder één groeiende opname volgen en alvast afspelen. Andere downloads wachten tot deze klaar is.</p>
           <label>Controle-interval (minuten) <small data-source="interval"></small><input id="interval" type="number" min="1" max="1440" required></label>
           <label>Verbindingstime-out (seconden) <small data-source="connectTimeout"></small><input id="connectTimeout" type="number" min="1" max="60" required></label>
           <label>Gelijke metingen nodig <small data-source="stableChecks"></small><input id="stableChecks" type="number" min="2" max="10" required></label>
-          <p>Recorder wacht tot de opname en bijbestanden minstens 90 seconden gelijk zijn. Als de Humax uit staat, probeert Recorder het na het interval opnieuw. Gewone controles blijven buiten het logboek.</p>
+          <p>Recorder slaat de opname definitief op als de bron en bijbestanden minstens 90 seconden gelijk zijn. Als de Humax uit staat, probeert Recorder het na het interval opnieuw. Gewone controles blijven buiten het logboek.</p>
           <label>Tijdzone <small data-source="timezone"></small><input id="timezone" required></label>
         </article>
         <article>

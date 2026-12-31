@@ -1,4 +1,4 @@
-"""Vluchtige FTP-metingen. Alleen een stabiele, gewijzigde set gaat naar de downloadworker."""
+"""Vluchtige FTP-metingen. Stabiele sets gaan vóór een voorlopige overdracht."""
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import ftplib
@@ -41,6 +41,7 @@ class Monitor:
         self.last = None
         self.online = None
         self.message = ""
+        self.tried = set()
         self.reset_samples()
 
     def reset_samples(self):
@@ -77,7 +78,8 @@ class Monitor:
             if cancelled():
                 self.reset_samples()
                 return {}
-            return self.measure(files, time.monotonic(), opts["stableChecks"])
+            return self.measure(files, time.monotonic(), opts["stableChecks"],
+                                early=opts["automatic"] and opts["growing"])
         finally:
             self.last = int(time.time())
             self.due = time.monotonic() + opts["interval"] * 60
@@ -91,7 +93,7 @@ class Monitor:
         self.equal_count += 1
         return self.equal_count >= checks and now - self.equal_since >= MIN_STABLE
 
-    def measure(self, files, now, checks):
+    def measure(self, files, now, checks, *, early=False):
         if not files:
             # Een geslaagde maar lege LIST is alleen een aanwijzing voor de
             # interface. Onderbreek de downloadreeks en raak het bewaarbeleid niet.
@@ -111,6 +113,7 @@ class Monitor:
             groups.setdefault(path.with_suffix(""), {})[path] = stamp
         local = {row["source"]["path"]: row for row in lib.managed_rows()}
         samples, pending, queue = {}, {}, {}
+        candidates = []
         for video, stamp in files.items():
             if video.suffix.lower() != ".ts" or video.name.startswith("."):
                 continue
@@ -119,6 +122,8 @@ class Monitor:
             if local_matches(row, group):
                 continue
             old = self.samples.get(video)
+            prior = self.previous.get(video)
+            grew = bool(prior and stamp[0] > prior[0])
             if old and old.files == group:
                 sample = Sample(group, old.since, old.count+1, old.description, old.growing)
             else:
@@ -126,16 +131,27 @@ class Monitor:
                 desc = old.description if old else sc.describe(video, date)
                 if row:
                     desc = {k: row[k] for k in ("id", "title", "recorded")}
-                prior = self.previous.get(video)
-                growing = bool(prior and stamp[0] > prior[0])
-                sample = Sample(group, now, 1, desc, growing)
+                sample = Sample(group, now, 1, desc, grew)
             samples[video] = sample
             state = "growing" if sample.growing else "measuring"
+            if video in self.tried:
+                state = "deferred"
             if stamp[0] and sample.stable(now, checks):
                 state = "queued"
                 queue[str(video)] = {"description": sample.description,
-                                     "files": {str(p): s for p, s in group.items()}}
+                                      "files": {str(p): s for p, s in group.items()}}
+            elif (early and grew and not row and video not in self.tried
+                  and stamp[0] >= 8*1024**2 and any(p.suffix.lower()==".hmt" for p in group)):
+                candidates.append(video)
             pending[sample.description["id"]] = {**sample.description, "size": stamp[0], "remote": state}
+        # Na inhalen of uitval niet telkens opnieuw vanaf byte nul beginnen.
+        self.tried.intersection_update(samples)
+        if candidates and not queue:
+            video = min(candidates, key=lambda p: (samples[p].description["recorded"], str(p)))
+            self.tried.add(video)
+            sample = samples[video]
+            queue[str(video)] = {"description": sample.description, "growing": True,
+                                 "files": {str(p): s for p, s in sample.files.items()}}
         self.samples, self.pending = samples, pending
         # Bewaarbeleid vereist twee gelijke volledige lijsten, ook na uitval.
         stable = self.inventory_stable(files, now, checks)

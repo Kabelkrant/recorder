@@ -239,8 +239,7 @@ def process_incoming(transfer):
                 pass
             del sample
             duration, route, audio = make_proxy({"title":transfer.title}, None, movie, paths, info, job, options)
-            # De pijp kan pas succesvol sluiten na worker.notify en lib.claim.
-            row = transfer.row
+            row = transfer.confirmed()
             source = sc.safe(lib.DATA, row["path"])
             full = probe(source)
             if full and (full["width"] != info["width"] or bool(full["audio"]) != bool(info["audio"])):

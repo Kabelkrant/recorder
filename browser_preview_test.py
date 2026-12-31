@@ -9,6 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 import browser_test as web
 import library as lib
 import media
+import test_growing
 import test_incoming
 
 
@@ -139,6 +140,46 @@ def check_download(browser, test):
     page.close()
 
 
+def check_growing(browser, stable_seconds=4):
+    test = web.test = web.ContainerTests()
+    test.setUp()
+    page = browser.new_page(viewport={"width":375,"height":810})
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.route("**/*", web.simulate)
+    try:
+        lib.finish(lib.claim())
+        with test_growing.staged(test_growing.example(),stable_seconds=stable_seconds) as (number,resume,checking,sync,conversion):
+            page.goto(test.address)
+            row = page.locator(f'.recording[data-id="{number}"]')
+            expect(row.locator(".meter.download")).to_contain_text("Wordt opgenomen")
+            expect(row.locator(".meter .percent")).to_have_text(["",""])
+            expect(row.locator(".play")).to_be_visible(timeout=12000)
+            assert row.evaluate("el=>el.scrollWidth<=el.clientWidth")
+            row.locator(".open-recording").click()
+            wait(page,"current.incoming && video.videoHeight===540 && video.currentTime>0.3")
+            expect(page.locator("#name")).to_have_text("Café <test>")
+            expect(page.locator("#detail")).to_contain_text("Wordt opgenomen")
+            page.evaluate("window.originalSource=video.currentSrc;window.originalPlayer=playback.hls")
+            resume.set()
+            assert checking.wait(10)
+            page.evaluate("refresh()")
+            expect(page.locator("#detail")).to_contain_text("Eindcontrole")
+            expect(page.locator("#ts")).to_be_hidden()
+            expect(page.locator("#mp4")).to_be_hidden()
+            # Laat de browser ook tijdens de eindcontrole de afspeellijst vernieuwen.
+            expect(page.locator("#mp4")).to_be_visible(timeout=(stable_seconds+15)*1000)
+            sync.result(timeout=12)
+            assert conversion.result(timeout=15)
+            wait(page,"playback.complete && playback.finalLength>23 && video.currentTime>1")
+            assert page.evaluate("video.currentSrc===originalSource && playback.hls===originalPlayer")
+            expect(page.locator("#ts")).to_be_visible()
+            assert not errors, errors
+    finally:
+        page.close()
+        test.doCleanups()
+
+
 if __name__ == "__main__":
     test = web.test = web.ContainerTests()
     test.setUp()
@@ -197,6 +238,7 @@ if __name__ == "__main__":
                 paused.close()
                 check_download(browser, test)
                 check_old_proxy(browser, test)
+                check_growing(browser)
             finally:
                 release.set()
                 browser.close()

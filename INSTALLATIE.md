@@ -260,8 +260,8 @@ Recorder en controleer de rechten na het opslaan nogmaals.
    geen opnamenamen, inloggegevens of bestandsinhoud.
 3. Kijk boven **Opnames** wanneer Recorder de Humax voor het laatst heeft
    gecontroleerd. De eerste meting gebeurt automatisch zodra adres en pincode
-   bekend zijn. Na twee gelijke metingen kopieert Recorder de nieuwste stabiele
-   opnames eerst. Elke opname verschijnt al bij de eerste meting.
+   bekend zijn. Elke opname verschijnt al bij de eerste meting. Bij de volgende
+   meting kan Recorder ook een groeiende opname gaan volgen.
 4. Tijdens de download kan Recorder al een miniatuur en een 540p-proxy
    van dezelfde opname maken. De videowachtrij verwerkt één
    opname tegelijk. Lukt het niet om een beeld uit de `.ts` te halen, dan
@@ -293,7 +293,12 @@ opnames, plus de laatst gemeten vrije ruimte. Kies **In verwerking** voor
 groeiende opnames, lopende metingen, downloads en conversies. Met **Proxy bezig of in wachtrij**
 zie je ook welke opnames nog op een proxy wachten.
 
-**Downloaden** (blauw) toont hoeveel van de benodigde bestanden voor die
+Bij **Wordt opgenomen** is de eindgrootte nog onbekend. Je ziet dan de
+ontvangen bytes en de verwerkte speelduur zonder percentages of resterende tijd.
+**Eindcontrole** betekent dat de FTP-overdracht van de video is beëindigd en
+Recorder controleert of de opname compleet is.
+
+Bij een stabiele opname toont **Downloaden** (blauw) hoeveel van de bestanden voor die
 opname is ontvangen, in bytes en als percentage. Ook Humax-bijbestanden
 tellen mee. De gemiddelde snelheid bepaalt de geschatte resterende tijd.
 Bij 100% kan de controle van de bestanden nog bezig zijn. Een afgebroken
@@ -315,9 +320,41 @@ De webinterface vraagt tijdens het verwerken elke seconde de voortgang
 op uit het geheugen. Daarvoor leest Recorder geen opnamebestanden en
 schrijft het geen voortgang naar schijf.
 
+### Afspelen tijdens het opnemen
+
+**Instellingen → Algemeen → Synchronisatie → Downloaden tijdens opnemen**
+(`GROWING_DOWNLOADS`, standaard `true`) werkt bij automatisch controleren.
+Kies `false` als je pas wilt downloaden zodra de opname stabiel is.
+Handmatig synchroniseren wacht altijd op stabiliteit.
+
+Recorder herkent groei aan twee opeenvolgende FTP-metingen. Met een leesbare
+`.hmt` kan Recorder een nieuwe opname volgen vanaf 8 MiB en 30 seconden
+opnametijd. De klok van de Docker-server en die van de Humax moeten kloppen.
+Stabiele downloads gaan voor. Groeien er meerdere opnames, dan kiest Recorder
+de oudste. Er is één FTP-overdracht tegelijk. Tijdens die overdracht wachten
+andere downloads en inventarisaties, soms tot na de hele uitzending.
+
+Recorder leest vanaf het begin en gebruikt de tijdsignalen van de uitzending
+om ongeveer twee minuten achter de Humax te blijven. Ontbreken de tijdsignalen,
+dan schat Recorder de snelheid op basis van de bestandsgrootte en de verstreken
+opnametijd. Bij een korte opname kan die afstand kleiner zijn. De afspeelbalk
+groeit mee met de beschikbare fragmenten. Je kunt al kijken voordat de
+Humax stopt met opnemen.
+
+Het einde van de FTP-overdracht kan ook betekenen dat Recorder de Humax heeft
+ingehaald. Daarom blijven video, miniatuur en proxy voorlopig. Recorder
+controleert de grootte, de opname en alle bijbestanden na de overdracht met
+het ingestelde aantal gelijke metingen over minstens 90 seconden. Pas daarna
+zijn de originele bestanden beschikbaar. Bij verdere groei, uitval of een
+afwijking stopt de voorlopige stream. De opnameregel toont vervolgens
+**Wacht op stabiele opname**. Na de gewone stabiliteitscontrole haalt
+Recorder de opname opnieuw op vanaf het begin. De vroege poging duurt
+maximaal twaalf uur. Na een herstart kan Recorder opnieuw een poging doen.
+De Humax ondersteunt geen hervatting vanaf een bytepositie.
+
 ### Afspelen tijdens de conversie
 
-Na de stabiliteitscontrole begint de download. Vanaf 2 MiB ontvangen video
+Vanaf 2 MiB ontvangen video
 probeert Recorder de conversie te starten zodra de encoder vrij is. Hiervoor
 gebruikt Recorder het groeiende tijdelijke bestand op het opnamevolume.
 FFmpeg wacht op nieuwe gegevens als het de download inhaalt. Een tragere
@@ -335,7 +372,8 @@ encoder begint. Kan Recorder de eerste beelden niet analyseren of mislukt
 de vroege conversie, dan probeert de videowachtrij het opnieuw met de
 volledige opname. Bij weinig vrije ruimte krijgt de download voorrang:
 Recorder controleert tijdens de vroege conversie of er nog ruimte is voor
-de resterende overdracht plus 256 MiB. Houd daarnaast ruimte vrij voor de proxy.
+het bekende restant van de overdracht plus 256 MiB. Houd daarnaast ruimte
+vrij voor de verdere groei en de proxy.
 
 Je kunt kijken zodra er twee complete fragmenten van ongeveer twee seconden klaar zijn.
 Open je de opname eerder, dan wacht de speler daarop. Sommige browsers

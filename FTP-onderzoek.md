@@ -22,11 +22,12 @@ zijn aan het adres van de FTP-server op de controleverbinding.
 
 Een opname die nog loopt is al leesbaar. Tijdens een test leverde `RETR`
 meer bytes dan de vooraf opgevraagde bestandsgrootte en meldde de server
-toch succescode 226. Daarom vergelijkt Recorder per opname minimaal twee
-inventarisaties over minstens 90 seconden (standaard elke drie minuten)
-en controleert het na de download nogmaals de omvang,
-het FTP-antwoord en de kenmerken van de opnamegroep. De definitieve naam
-wordt pas daarna toegekend.
+toch succescode 226. Bij drie leesproeven kwamen alle vroeg ontvangen bytes
+overeen met het begin van de voltooide opname. Dit is geen garantie van FTP.
+Recorder vergelijkt minimaal twee inventarisaties over minstens 90 seconden.
+Bij een groeiende opname gebeurt die controle na `RETR`. Recorder controleert
+ook de ontvangen lengte, de starttijd in de `.hmt` en de kenmerken van de hele
+opnamegroep. De definitieve naam wordt pas daarna toegekend.
 
 Een gepauzeerde opname kan tijdelijk stabiel lijken. Latere groei wordt bij
 een volgende synchronisatie opnieuw verwerkt. Veranderingen met exact

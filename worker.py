@@ -7,6 +7,7 @@ import signal
 import sys
 
 import humax
+import growing
 import library as lib
 
 
@@ -42,6 +43,15 @@ def run():
     descriptions = {p: group["description"] for p, group in queue.items()}
     opts = lib.options()
     with humax.sync_lock(lib.DATA):
+        if any(group.get("growing") for group in queue.values()):
+            (path, entry), = queue.items()
+            if not opts["automatic"] or not opts["growing"] or Path(path) not in files:
+                return 3
+            try:
+                growing.download(lib.endpoint(opts), lib.DATA, Path(path), entry, opts, progress, video, notify)
+            except humax.Changed:
+                return 3
+            return 0
         return humax.sync(lib.endpoint(opts), lib.DATA, files, files, datetime.now(), None, opts["layout"],
                           on_complete=notify, on_progress=progress, on_video=video, descriptions=descriptions,
                           next_check=request["next"])

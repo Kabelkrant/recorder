@@ -187,7 +187,7 @@ class Progress:
         if self.transfer:
             data = self.transfer
             result.update(incoming=not data.row, poster=bool(self.poster))
-            if not self.duration and data.position:
+            if not self.duration and data.position and not data.growing:
                 # De volledige tijdindex ontbreekt nog. Geef geen exacte tijd
                 # voor een variabele bitrate; toon het ingelezen aandeel.
                 result.update(percent=min(99, 100*data.position//data.size), byBytes=True)

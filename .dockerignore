@@ -12,6 +12,7 @@
 !preview.py
 !exports.py
 !incoming.py
+!growing.py
 !server.py
 !start.py
 !preferences.py

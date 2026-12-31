@@ -85,7 +85,9 @@ function updatePlayer() {
     const resolution = video.videoHeight ? `${video.videoHeight}p · ` : "";
     $("detail").textContent = `${resolution}H.264 · ${conversionMethod(item)} · Origineel ${size(item.size)}`;
   } else if (job) {
-    const label = catchingUp ? "Wachten op de vorige positie…" : source ? "Proxy maken" : "Wachten op de eerste fragmenten…";
+    const phase = item.incoming && state.download?.phase;
+    const label = catchingUp ? "Wachten op de vorige positie…" : phase==="checking" ? "Eindcontrole" :
+      phase==="recording" ? "Wordt opgenomen" : source ? "Proxy maken" : "Wachten op de eerste fragmenten…";
     const parts = [label,job.route];
     if (job.percent!=null) parts.push(`${job.percent}%${job.byBytes ? " ingelezen" : ""}`);
     if (job.speed) parts.push(job.speed.toLocaleString("nl-NL")+"×");
@@ -241,7 +243,8 @@ function drawTransport() {
   $("length").textContent = total ? clock(Math.round(end)) : "–:–";
   const limit = `Beschikbaar tot ${clock(Math.floor(available))}`;
   seek.setAttribute("aria-valuetext",`${$("position").textContent} · ${limit}`);
-  const wait = current.incoming ? "Wachten op download of conversie…" : "Wachten op conversie…";
+  const wait = current.incoming && state.download?.phase==="checking" ? "Wachten op eindcontrole…" :
+    current.incoming ? "Wachten op download of conversie…" : "Wachten op conversie…";
   $("available").textContent = playback.complete ? "" :
     waiting && playback.playing && time>=available-0.5 ? wait : limit;
   const button = $("togglePlay");

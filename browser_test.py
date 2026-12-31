@@ -341,6 +341,8 @@ if __name__ == "__main__":
             assert page.locator("#interval").input_value()=="3"
             page.fill("#interval", "4")
             page.fill("#days", "20")
+            expect(page.locator("#growing")).to_be_checked()
+            page.uncheck("#growing")
             page.uncheck("#automatic")
             page.fill("#stableChecks","3")
             page.fill("#connectTimeout","6")
@@ -348,6 +350,7 @@ if __name__ == "__main__":
                 page.click("text=Wijzigingen opslaan")
             page.wait_for_selector("#toast")
             assert not lib.options()["automatic"]
+            assert not lib.options()["growing"]
             expect(sync).to_have_accessible_name("Nu synchroniseren")
             expect(sync).to_be_enabled()
             expect(page.locator("#activity")).to_contain_text("Handmatig")

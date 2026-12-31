@@ -215,7 +215,7 @@ def save_private(name, content):
 def settings():
     global watch
     body = changes({"host", "ftpPort", "pin", "interval", "automatic", "connectTimeout",
-                    "stableChecks", "timezone", "days", "cleanup",
+                    "stableChecks", "timezone", "days", "cleanup", "growing",
                     "bind", "port", "layout"})
     if not busy.acquire(False):
         return "Wacht tot de huidige taak klaar is.", 409
@@ -242,7 +242,7 @@ def settings():
         if body.get("automatic") is False:
             updates["paused"] = False
         lib.put_many(updates)
-        if pin or body.keys() & {"host", "ftpPort", "interval", "automatic", "connectTimeout", "stableChecks"}:
+        if pin or body.keys() & {"host", "ftpPort", "interval", "automatic", "connectTimeout", "stableChecks", "growing"}:
             watch = monitor.Monitor()
         if "timezone" in body:
             pref.apply_timezone(opts["timezone"])
@@ -401,11 +401,13 @@ def read_progress(line):
     job = json.loads(line[len(lib.DOWNLOADING):])
     if job is None:
         return None
-    if (not isinstance(job, dict) or set(job) != {"id", "title", "recorded", "size", "total", "received", "ms"}
+    if (not isinstance(job, dict) or set(job)-{"phase"} != {"id", "title", "recorded", "size", "total", "received", "ms"}
+            or job.get("phase") not in (None, "recording", "checking")
             or not isinstance(job["title"], str) or not re.fullmatch("[0-9a-f]{32}", job["id"])
             or not all(type(job[key]) is int and 0 <= job[key] < 2**53
                        for key in ("size", "received", "total", "ms"))
-            or not job["total"] or job["received"] > job["total"]):
+            or not job["total"] or job["received"] > job["total"]
+            or (job.get("phase") and not job["size"] <= job["total"])):
         raise ValueError("Ongeldige downloadvoortgang")
     datetime.fromisoformat(job["recorded"])
     return job, time.monotonic()
@@ -427,7 +429,7 @@ def worker_line(line):
             download = None
         if transfer:
             if download and download[0]["id"] == transfer.number:
-                transfer.advance(download[0]["received"])
+                transfer.advance(download[0])
             else:
                 end_transfer()
         return
@@ -464,9 +466,12 @@ def check_tuner():
     opts = lib.options()
     if activity == STOPPING or sync_paused(opts):
         return
+    if activity == SYNC_TASKS[0]:
+        opts["growing"] = False
     queue = watch.check(opts, lambda: activity == STOPPING)
     if not queue or activity == STOPPING:
         return
+    growing = any(group.get("growing") for group in queue.values())
     # Eén FTP-sessie tegelijk. Als een controle tijdens de download valt,
     # geeft de worker de verbinding na de lopende set weer vrij.
     payload = json.dumps({"queue": queue, "next": watch.due if opts["automatic"] else None})
@@ -497,11 +502,14 @@ def check_tuner():
         activity = "Downloads afronden"
     if stopped or proc.returncode:
         watch.reset_samples()
-        if not stopped and proc.returncode == 3:
+        if not stopped and growing:
+            watch.message = "Vroege download gestopt. Recorder probeert het opnieuw zodra de opname stabiel is."
+        elif not stopped and proc.returncode == 3:
             watch.message = "Opname gewijzigd tijdens de download. Bij de volgende controle opnieuw meten."
         elif not stopped:
             watch.message = "Overdracht mislukt. Controleer FTP, vrije ruimte en bestandsrechten."
-    if attempted:
+    # Na een harde stop kan er nog een tijdelijk bestand achtergebleven zijn.
+    if attempted and not (growing and proc.returncode in (1, 3)):
         lib.index()
         video_wakeup.set()
 

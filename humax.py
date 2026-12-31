@@ -47,11 +47,16 @@ class UnexpectedDataPeer(OSError):
 
 
 class ActiveFTP(ftplib.FTP):
+    receive_buffer = None
+
     def ntransfercmd(self, cmd, rest=None):
         # Gebruik voor PORT hetzelfde lokale adres als voor de controleverbinding.
         with socket.socket() as listener:
             ip = self.sock.getsockname()[0]
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if self.receive_buffer and cmd.startswith("RETR "):
+                # De Humax kan anders ver vooruit sturen terwijl Recorder gedoseerd leest.
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, self.receive_buffer)
             for attempt in range(len(DATA_PORTS)):
                 port = next(_ports)
                 try:
@@ -227,18 +232,24 @@ def finish_write():
 
 class DownloadProgress:
     """Tel ontvangen bytes van de hele set, inclusief ontbrekende bijbestanden."""
-    def __init__(self, description, size, total, send):
+    def __init__(self, description, size, total, send, *, growing=False):
         self.details = {k: description[k] for k in ("id", "title", "recorded")}
         self.details.update(size=size, total=total)
+        if growing:
+            self.details["phase"] = "recording"
         self.send = send
         self.received = self.reported = 0
         self.started = self.last = time.monotonic()
         send({**self.details, "received": 0, "ms": 0})
 
-    def add(self, count, stream=None):
+    def add(self, count, stream=None, *, force=False):
         self.received += count
         now = time.monotonic()
-        if now - self.last >= 1 or self.received-self.reported >= VIDEO_BLOCK or self.received == self.details["total"]:
+        growing = self.details.get("phase") == "recording"
+        if growing and self.received > self.details["size"]:
+            self.details.update(size=self.received, total=self.received)
+        if (force or now - self.last >= 1 or self.received-self.reported >= VIDEO_BLOCK
+                or (not growing and self.received == self.details["total"])):
             if stream:
                 stream.flush()
             self.last = now

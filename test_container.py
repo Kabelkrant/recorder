@@ -1044,6 +1044,7 @@ runpy.run_module('worker', run_name='__main__')
     def test_schedule(self):
         self.assertEqual(self.post("options", {"host":"192.168.1.50", "pin":str(secrets.randbelow(10000)).zfill(4)}).status_code, 204)
         self.assertTrue(lib.options()["automatic"])
+        self.assertTrue(lib.options()["growing"])
         self.assertEqual(lib.options()["interval"], 3)
         self.assertEqual(lib.options()["stableChecks"], 2)
         self.assertEqual(lib.options()["connectTimeout"], 5)
@@ -1071,7 +1072,7 @@ runpy.run_module('worker', run_name='__main__')
             self.assertEqual(launch.call_count, 2)
             self.assertEqual(self.post("start/sync").status_code, 202)
             self.assertEqual(launch.call_args.args, (server.SYNC_TASKS[0],))
-        for bad in ({"windows":[]}, {"automatic":1}, {"interval":0}, {"stableChecks":1}, {"connectTimeout":61}):
+        for bad in ({"windows":[]}, {"automatic":1}, {"growing":1}, {"interval":0}, {"stableChecks":1}, {"connectTimeout":61}):
             self.assertEqual(self.post("options",bad).status_code,400)
 
     def test_manual_sync_after_pause(self):
@@ -1151,6 +1152,21 @@ runpy.run_module('worker', run_name='__main__')
         self.assertEqual(watch.pending[number]["remote"], "queued")
         self.assertEqual(len(queue[str(video)]["files"]), 2)
         self.assertFalse(lib.events())
+
+    def test_only_automatic_checks_follow_growth_when_enabled(self):
+        for task, automatic, growing in ((0, True, True), (0, False, True), (1, True, False)):
+            lib.put("options", {"automatic":automatic, "growing":growing})
+            watch = monitor.Monitor()
+            watch.measure(self.other,0,2)
+            files = {Path("iets.ts"):(9*1024**2,"Dec","30","20:46"),
+                     Path("iets.hmt"):(24000,"Dec","30","20:46")}
+            with patch.object(server,"watch",watch), patch.object(server,"activity",server.SYNC_TASKS[task]), \
+                    patch.object(humax,"connect"), patch.object(lib,"poll_endpoint"), \
+                    patch.object(humax,"scan",return_value=files), patch.object(subprocess,"Popen") as worker:
+                server.check_tuner()
+                worker.assert_not_called()
+                self.assertFalse(watch.tried)
+                self.assertEqual(next(iter(watch.pending.values()))["remote"],"growing")
 
     def test_empty_inventory_is_display_only(self):
         watch = server.watch
@@ -1286,6 +1302,7 @@ runpy.run_module('worker', run_name='__main__')
             "TZ":"Europe/Brussels", "QUICK_SYNC":"true", "AUTO_DELETE":"false",
             "PROXY_AUDIO":"fast", "PROXY_SPEED":"4", "INTEL_PREFERENCE":"vaapi",
             "AUTO_SYNC":"false", "SYNC_INTERVAL_MINUTES":"12", "STABLE_CHECKS":"3","FTP_CONNECT_TIMEOUT":"8",
+            "GROWING_DOWNLOADS":"false",
             "RETENTION_DAYS":"30", "FOLDER_LAYOUT":"YYYY/MM/DD",
         }
         pref.OVERRIDES, pref.LOCKS = pref.environment(variables)
@@ -1294,6 +1311,7 @@ runpy.run_module('worker', run_name='__main__')
         self.assertTrue(data["configured"])
         self.assertEqual(data["locked"], pref.NAMES)
         self.assertFalse(data["options"]["automatic"])
+        self.assertFalse(data["options"]["growing"])
         self.assertEqual(data["options"]["interval"], 12)
         self.assertFalse(data["options"]["cleanup"])
         self.assertEqual(data["options"]["encoder"],"auto")
@@ -1339,7 +1357,7 @@ runpy.run_module('worker', run_name='__main__')
                             ("SYNC_INTERVAL_MINUTES","0"), ("RETENTION_DAYS","-2"), ("STABLE_CHECKS","11"),
                              ("QUICK_SYNC","yes"), ("AUTO_DELETE","1"),
                              ("PROXY_SPEED","3"), ("PROXY_AUDIO","copy"), ("INTEL_PREFERENCE","cpu"),
-                            ("AUTO_SYNC","yes"), ("FTP_CONNECT_TIMEOUT","0")]:
+                            ("AUTO_SYNC","yes"), ("GROWING_DOWNLOADS","1"), ("FTP_CONNECT_TIMEOUT","0")]:
             with self.assertRaises(ValueError,msg=name):
                 pref.environment({name:value})
 

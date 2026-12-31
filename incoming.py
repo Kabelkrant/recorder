@@ -28,12 +28,14 @@ class Transfer:
                 or not 0 < count < job["size"] <= job["total"]):
             raise ValueError("Ongeldige video-overdracht")
         path = sc.safe(lib.DATA, name)
+        self.growing = job.get("phase") == "recording"
+        self.sealed = False
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         try:
             info = os.fstat(fd)
             if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid()
                     or (info.st_dev, info.st_ino) != (device, inode)
-                    or not count <= info.st_size <= job["size"]):
+                    or info.st_size < count or (not self.growing and info.st_size > job["size"])):
                 raise ValueError("Onbekend downloadbestand")
         except BaseException:
             os.close(fd)
@@ -63,19 +65,24 @@ class Transfer:
                 os.close(self.fd)
                 self.fd = None
 
-    def advance(self, received):
+    def advance(self, job):
         with self.condition:
-            self.received = max(self.received, received)
+            if self.growing and not self.sealed:
+                self.size = max(self.size, job["size"])
+                self.total = max(self.total, job["total"])
+                self.expected = (*self.expected[:2], self.size)
+                self.sealed = job.get("phase") == "checking" and job["received"] >= self.size
+            self.received = max(self.received, job["received"])
             self.available = min(self.size, self.received)
             self.condition.notify_all()
 
     def finish(self, number=None):
-        """Alleen de gecontroleerde, hernoemde opname mag als invoer eindigen."""
+        """Koppel alleen de gecontroleerde opname aan de voorlopige conversie."""
         with self.condition:
             if self.fd is None or self.row:
                 return
             try:
-                if self.started and number == self.number:
+                if self.started and number == self.number and (not self.growing or self.sealed):
                     self.row = lib.claim(number, self.expected)
             finally:
                 if self.row:
@@ -91,6 +98,13 @@ class Transfer:
     def check(self):
         if self.cancelled:
             raise Cancelled()
+
+    def confirmed(self):
+        # Laat FFmpeg de laatste fragmenten afsluiten tijdens de stabiliteitscontrole.
+        with self.condition:
+            self.condition.wait_for(lambda: self.row or self.cancelled)
+            self.check()
+            return self.row
 
     def protect_download(self):
         """Geef bij weinig vrije ruimte de resterende FTP-overdracht voorrang."""
@@ -120,7 +134,7 @@ class Transfer:
                     while True:
                         with self.condition:
                             self.condition.wait_for(lambda: stopped or self.cancelled or
-                                                   self.position < self.available or self.row)
+                                                   self.position < self.available or self.row or self.sealed)
                             if stopped or self.cancelled or self.position == self.size:
                                 return
                             count = min(self.available - self.position, 262144)
@@ -150,5 +164,5 @@ class Transfer:
         self.check()
         if errors:
             raise errors[0]
-        if not self.row or self.position != self.size:
+        if not (self.row or self.sealed) or self.position != self.size:
             raise ValueError("Onvolledige videoinvoer")
